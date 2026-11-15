@@ -14,8 +14,8 @@ VA-API driver for Rockchip RK3588 / RK3588S (RK3576 untested) that bridges **lib
 **librockchip-mpp** (MPP), enabling hardware-accelerated video decode in
 applications such as Firefox.
 
-**Author:** Eduardo García-Mádico Portabella — EGP Sistemas
-**Contact:** woodyst@gmail.com
+**Original author:** Eduardo García-Mádico Portabella — EGP Sistemas (woodyst@gmail.com)
+**Fork maintainer:** defcom5-rockchip, with Claude (Anthropic) as co-engineer — see [AI-assisted development](#ai-assisted-development)
 **License:** LGPL-2.1-or-later (the logo in docs/branding/ excepted)
 
 ---
@@ -193,18 +193,23 @@ internals, MPP integration details, and how to add support for new codecs.
 
 ## AI-assisted development
 
-This driver was designed and implemented with the assistance of
-**Claude Sonnet 4.6** (model ID: `claude-sonnet-4-6`), an AI model developed
-by Anthropic. Total interactive development time: approximately **3–4 hours**
-across two sessions (24 April 2026).
+This fork's driver — the HEVC bitstream assembler, the AV1 path, the per-picture H.264/HEVC
+parameter sets and slice rewrites, the 10-bit export lanes, the profile advertisement and the
+test tooling, through release 4.0.0 — was designed and implemented with **Claude**, Anthropic's
+AI model: **Claude Opus 5.5** and **Claude Fable 5.1** in the current work, Opus 5 and Fable 5
+earlier, each credited per commit in the `Co-Authored-By` trailers. **defcom5-rockchip** set the
+design constraints, reviewed every change and ran all tests and measurements on real hardware:
+the Fluster conformance suites and the release measurements on the Orange Pi 5B (RK3588S, Arm's
+Mali driver, libmali g24p0); the players (Firefox, Chromium, Chrome, mpv) on the 5B and, since
+the Plaid Pi 6.5 image, on the Orange Pi 5 Plus (RK3588) with Mesa Panthor. Each release's
+`evidence/` folder holds the runs, and four separate review agents (also Claude) go over the
+code, the claims, the integration and the docs before a release.
 
-The AI assisted with: architecture design, VA-API vtable implementation,
-H.264 Annex B SPS/PPS reconstruction via Exp-Golomb encoding, MPP API
-integration, DMABUF/DRM PRIME 2 surface export, and iterative debugging of
-Firefox integration issues.
-
-All code was reviewed, tested, and validated on real hardware by
-Eduardo García-Mádico Portabella — EGP Sistemas.
+The base driver this fork started from (woodyst/rockchip-vaapi, April 2026: the VA-API vtable,
+the MPP plumbing, the H.264 parameter-set reconstruction and the H.264 bit writer) was written by
+Eduardo García-Mádico Portabella — EGP Sistemas with the assistance of Claude Sonnet 4.6 in about
+3–4 hours across two sessions, and reviewed and tested by him on his hardware. That statement
+covers the base driver only, not the fork's changes.
 
 ### Fork additions — defcom5-rockchip
 
@@ -228,7 +233,7 @@ This fork (`defcom5-rockchip/rockchip-vaapi`) builds on the base driver above, a
   resolution change; written by Claude (Fable 5.1) in pair sessions under the same division of work, every change
   measured on the Orange Pi 5B against Fluster and real players. Evidence in `evidence/2026-10-25-*/`.
 
-These fork additions were developed with the assistance of **Claude (Fable 5)** and were
+These fork additions were developed with the assistance of **Claude (Opus 5.5, Fable 5.1, Fable 5 and Opus 5)** and were
 reviewed, tested, and validated on real hardware — **Orange Pi 5B (RK3588S)**, Arm's Mali driver (libmali g24p0) and, earlier, panfork
 Mesa 23, Firefox 154 VA-API — by **defcom5-rockchip**. (The base-driver validation credit
 above belongs to Eduardo García-Mádico Portabella; it does not cover these fork additions.)
