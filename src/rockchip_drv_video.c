@@ -1255,7 +1255,15 @@ static VAStatus rk_DestroyContext(VADriverContextP ctx, VAContextID id) {
     for (int i = 0; i < MAX_SURFACES; i++) {
         RKSurface *ws = &d->surfaces[i];
         if (!ws->used || ws->ctx_id != id) continue;
-        pthread_mutex_lock(&ws->lock); pthread_cond_broadcast(&ws->cond); pthread_mutex_unlock(&ws->lock);
+        pthread_mutex_lock(&ws->lock);
+        /* Context ids are slot numbers and the next decoder gets this one again.  A surface that outlives its decoder
+           (a frame the client still shows) would then name the new decoder: a vaSyncSurface or an export of it
+           counted as that decoder's client waiting on its pictures (pace_note_wait: AV1 start window and pacing off)
+           and DestroySurfaces took its out_lock.  A surface whose picture is finished needs no context any more, so
+           it lets go of the id; it reads and exports exactly as before.  One still waiting for a picture this
+           teardown dropped keeps the id, so that a sync on it goes on reporting the decode error. */
+        if (ws->decoded) ws->ctx_id = 0;
+        pthread_cond_broadcast(&ws->cond); pthread_mutex_unlock(&ws->lock);
     }
     pthread_mutex_unlock(&c->out_lock); pthread_mutex_unlock(&c->av1_lock);
     return VA_STATUS_SUCCESS;
