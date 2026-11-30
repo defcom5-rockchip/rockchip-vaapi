@@ -384,6 +384,11 @@ typedef struct {
        import of it, no priv_group), prime_fd a dup of it and hstride/vstride the client's layout, so every reader
        and writer of priv_buf works on the client's memory.  Set once at creation, never changed. */
     bool         imported;
+    /* The picture meant for this surface could not be put into it (an imported surface and a picture of the other
+       bit depth, see rk_copy_into_surface).  `decoded` is set all the same, so that nobody waits for it, and
+       vaSyncSurface reports a decoding error instead of success.  Cleared when the surface becomes a render target
+       again.  Under `lock`. */
+    bool         decode_failed;
     int          imp_rows;       /* picture rows the client's buffer can take (its chroma plane may be shorter than vstride / 2) */
     size_t       imp_size;       /* usable bytes of the client's buffer */
     pthread_mutex_t  lock;
@@ -1386,6 +1391,7 @@ static VAStatus rk_BeginPicture(VADriverContextP ctx,
         bool zc_held = s->zc_frame != NULL, zc_unexported = zc_held && !s->zc_exported;
         bool first = s->gen == 0, imported = s->pre_exported;
         s->decoded = false;
+        s->decode_failed = false;
         s->ctx_id  = ctx_id;
         if (++s->gen == 0) s->gen = 1;
         pthread_cond_broadcast(&s->cond);        /* a pacing wait on the previous picture ends (gen changed) */
@@ -1500,8 +1506,8 @@ static inline void nv15_row_to_p010(const uint8_t *srow, uint16_t *drow, int n)
 }
 
 /* Copy (or repack) one decoded MPP frame into the surface's own buffer, priv_buf, at the layout ExportSurfaceHandle
- * reported.  Returns the assign_mpp_frame `copied=` code (0 = nothing copied); out_w and out_h get the picture size
- * actually written.  Does not consume the frame. */
+ * reported.  Returns the assign_mpp_frame `copied=` code (0 = nothing copied, -1 = the picture cannot go into this
+ * surface and was not written); out_w and out_h get the picture size actually written.  Does not consume the frame. */
 /* dbuf/dhs/dvs: the destination buffer and layout, read by the caller under s->lock (surface_grow may swap them; the
    caller holds a reference on dbuf for the duration of the copy). */
 static int rk_copy_into_surface(MppFrame frame, RKSurface *s, VASurfaceID sid, MppBuffer dbuf, int dhs, int dvs,
@@ -1534,7 +1540,7 @@ static int rk_copy_into_surface(MppFrame frame, RKSurface *s, VASurfaceID sid, M
         LOG("assign_mpp_frame: WARNING imported surface=0x%x is %s, MPP decoded a %d-bit picture — not written",
             (unsigned)sid, s->rt_10bit ? "P010" : "NV12", i10 ? 10 : 8);
         *out_w = 0; *out_h = 0;                  /* nothing was written: the surface keeps the size it had */
-        return 0;
+        return -1;                               /* the caller marks the surface: vaSyncSurface must not say success */
     }
     void *src = buf ? mpp_buffer_get_ptr(buf) : NULL;
     void *dst = dbuf ? mpp_buffer_get_ptr(dbuf) : NULL;
@@ -1895,6 +1901,7 @@ static void assign_mpp_frame(MppFrame frame, RKContext *c, RKDriver *d)
        it does not hold -- vaGetImage, vaDeriveImage and the export size their reads and descriptions from it. */
     if (fwidth  > 0 && copy_w > 0) s->width   = copy_w;
     if (fheight > 0 && copy_h > 0) s->height  = copy_h;
+    if (copied < 0) s->decode_failed = true;     /* decoded below, so that a waiter returns -- with an error */
     /* hstride/vstride are deliberately NOT updated from the MPP frame: they
        describe the layout already handed to the client by ExportSurfaceHandle.
        Changing them would desynchronise the importer's view of the buffer.
@@ -2070,6 +2077,7 @@ static VAStatus do_h264_decode(RKContext *c, RKDriver *d)
         if (s) {
             pthread_mutex_lock(&s->lock);
             s->decoded = false;                    /* ctx_id already names this context (the first field set it) */
+            s->decode_failed = false;
             if (++s->gen == 0) s->gen = 1;
             pthread_cond_broadcast(&s->cond);
             pthread_mutex_unlock(&s->lock);
@@ -2862,12 +2870,18 @@ static VAStatus do_av1_decode_locked(RKContext *c, RKDriver *d) {
     /* An imported surface is the client's buffer of one bit depth (see rk_copy_into_surface): a picture of the other
        depth could not be written into it.  8- and 10-bit AV1 share one profile, so this is the first place the
        mismatch shows; refuse before MPP decodes it rather than leave the client's buffer silently unwritten. */
+    /* With film grain the picture lands on current_display_picture, not on the render target (see below): both are
+       looked at. */
     {
-        RKSurface *irt = surface_by_id(d, c->render_target);
-        if (irt && irt->imported && (pp->bit_depth_idx != 0) != irt->rt_10bit) {
-            LOG("av1: %d-bit picture for imported surface 0x%x, which is %s: refused", pp->bit_depth_idx ? 10 : 8,
-                (unsigned)c->render_target, irt->rt_10bit ? "P010" : "NV12");
-            return av1_refuse(c, d, pp, VA_STATUS_ERROR_UNSUPPORTED_RT_FORMAT);
+        VASurfaceID chk[2] = { c->render_target,
+                               pp->current_display_picture != c->render_target ? pp->current_display_picture : VA_INVALID_SURFACE };
+        for (int k = 0; k < 2; k++) {
+            RKSurface *irt = chk[k] != VA_INVALID_SURFACE ? surface_by_id(d, chk[k]) : NULL;
+            if (irt && irt->imported && (pp->bit_depth_idx != 0) != irt->rt_10bit) {
+                LOG("av1: %d-bit picture for imported surface 0x%x, which is %s: refused", pp->bit_depth_idx ? 10 : 8,
+                    (unsigned)chk[k], irt->rt_10bit ? "P010" : "NV12");
+                return av1_refuse(c, d, pp, VA_STATUS_ERROR_UNSUPPORTED_RT_FORMAT);
+            }
         }
     }
     /* A picture larger than the surface it is to be decoded into: the client kept its surface pool across a resolution
@@ -2977,7 +2991,7 @@ static VAStatus do_av1_decode_locked(RKContext *c, RKDriver *d) {
         if (ds) {
             p->out_surface = pp->current_display_picture;
             MppFrame za, zb;
-            pthread_mutex_lock(&ds->lock); ds->decoded = false; ds->ctx_id = (VAContextID)(CONTEXT_ID_BASE + (unsigned)(c - d->contexts)); if (++ds->gen == 0) ds->gen = 1; pthread_cond_broadcast(&ds->cond); surface_zc_take_locked(ds, &za, &zb); pthread_mutex_unlock(&ds->lock);
+            pthread_mutex_lock(&ds->lock); ds->decoded = false; ds->decode_failed = false; ds->ctx_id = (VAContextID)(CONTEXT_ID_BASE + (unsigned)(c - d->contexts)); if (++ds->gen == 0) ds->gen = 1; pthread_cond_broadcast(&ds->cond); surface_zc_take_locked(ds, &za, &zb); pthread_mutex_unlock(&ds->lock);
             zc_drop2(za, zb);
             LOG("av1: film grain: picture for 0x%x lands on display surface 0x%x", (unsigned)p->surface, (unsigned)p->out_surface);
         }
@@ -3180,7 +3194,26 @@ static VAStatus rk_EndPicture(VADriverContextP ctx, VAContextID ctx_id) {
 
 /* Wait until the surface's picture is decoded (vaSyncSurface without the zero-copy settle: ExportSurfaceHandle
    uses this, since its own export makes the copy unnecessary). */
+static VAStatus rk_sync_wait_decoded(VADriverContextP ctx, VASurfaceID id);
 static VAStatus rk_sync_wait(VADriverContextP ctx, VASurfaceID id) {
+    VAStatus st = rk_sync_wait_decoded(ctx, id);
+    if (st != VA_STATUS_SUCCESS) return st;
+    /* The wait is over, but the picture may not be in the surface: it could not be put there (decode_failed).  The
+       client would otherwise show whatever its buffer held before, on the word of a successful sync. */
+    RKDriver  *d = drv_from_ctx(ctx);
+    RKSurface *s = surface_by_id(d, id);         /* looked up again, as rk_SyncSurface does after the wait */
+    if (!s) return st;
+    pthread_mutex_lock(&s->lock);
+    bool failed = s->decoded && s->decode_failed;
+    pthread_mutex_unlock(&s->lock);
+    if (failed) {
+        LOG("SyncSurface: surface=0x%x holds no picture (it could not be written into this surface): decoding error", id);
+        return VA_STATUS_ERROR_DECODING_ERROR;
+    }
+    return st;
+}
+
+static VAStatus rk_sync_wait_decoded(VADriverContextP ctx, VASurfaceID id) {
     RKDriver  *d = drv_from_ctx(ctx);
     RKSurface *s = surface_by_id(d, id);
     if (!s) return VA_STATUS_ERROR_INVALID_SURFACE;
