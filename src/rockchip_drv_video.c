@@ -3740,12 +3740,15 @@ static VAStatus rk_QuerySurfaceAttrs(VADriverContextP ctx, VAConfigID config,
         k++;
     }
 
-    /* Memory type: VA-managed + DRM PRIME 2 */
+    /* Memory type: VA-managed, and a client's dma-buf imported as the surface -- DRM PRIME 2 or the older DRM PRIME
+       descriptor (rk_CreateSurfaces2; Chromium sends DRM PRIME to a driver it does not know by name).  DRM PRIME 2
+       must stay in the list: Firefox checks for it before it tries hardware decode. */
     attrib_list[k].type              = VASurfaceAttribMemoryType;
     attrib_list[k].flags             = VA_SURFACE_ATTRIB_GETTABLE |
                                        VA_SURFACE_ATTRIB_SETTABLE;
     attrib_list[k].value.type        = VAGenericValueTypeInteger;
     attrib_list[k].value.value.i     = (int)(VA_SURFACE_ATTRIB_MEM_TYPE_VA |
+                                       VA_SURFACE_ATTRIB_MEM_TYPE_DRM_PRIME |
                                        VA_SURFACE_ATTRIB_MEM_TYPE_DRM_PRIME_2);
     k++;
 
@@ -3775,7 +3778,7 @@ static VAStatus rk_QuerySurfaceAttrs(VADriverContextP ctx, VAConfigID config,
     k++;
 
     *num_attribs = k;
-    LOG("QuerySurfaceAttributes: returned %u attribs (NV12%s, DRM_PRIME_2)", n, hide_10bit() ? "" : ", P010");
+    LOG("QuerySurfaceAttributes: returned %u attribs (NV12%s, DRM_PRIME, DRM_PRIME_2)", n, hide_10bit() ? "" : ", P010");
     return VA_STATUS_SUCCESS;
 }
 
