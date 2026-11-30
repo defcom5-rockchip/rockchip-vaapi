@@ -393,6 +393,7 @@ typedef struct {
 /* The surface's bit depth as the client must see it: the decoded frame's format once
  * one exists, the created format before that (see rt_10bit). */
 static inline bool surf_is_10bit(const RKSurface *s) {
+    if (s->imported) return s->rt_10bit;     /* the client's buffer: its depth is the one its fourcc named, for good */
     return s->decoded ? MPP_FRAME_FMT_IS_YUV_10BIT(s->fmt) : s->rt_10bit;
 }
 
@@ -1522,6 +1523,17 @@ static int rk_copy_into_surface(MppFrame frame, RKSurface *s, VASurfaceID sid, M
        buffer (ffmpeg crashed on the JVT HPCAMOLQ/HPCVMOLQ vectors). */
     bool mono   = (ffmt & MPP_FRAME_FMT_MASK) == MPP_FMT_YUV400;
     int  copied = 0;
+    /* A client's own buffer (imported surface) has the size and layout of ONE bit depth, the one its fourcc named at
+       vaCreateSurfaces.  A picture of the other depth does not fit that layout -- a 10-bit picture is twice the bytes
+       and would run past an 8-bit buffer -- so it is not written at all.  (The driver's own surfaces are sized for
+       either depth and take the picture, with the warning in assign_mpp_frame.)  The stream's depth is not known
+       when the surface is created; AV1 refuses such a picture before it is decoded (do_av1_decode_locked). */
+    if (s->imported && dbuf == s->priv_buf && i10 != s->rt_10bit) {
+        LOG("assign_mpp_frame: WARNING imported surface=0x%x is %s, MPP decoded a %d-bit picture — not written",
+            (unsigned)sid, s->rt_10bit ? "P010" : "NV12", i10 ? 10 : 8);
+        *out_w = copy_w; *out_h = copy_h;
+        return 0;
+    }
     void *src = buf ? mpp_buffer_get_ptr(buf) : NULL;
     void *dst = dbuf ? mpp_buffer_get_ptr(dbuf) : NULL;
     /* The destination layout must match what ExportSurfaceHandle already
@@ -2842,6 +2854,17 @@ static VAStatus do_av1_decode_locked(RKContext *c, RKDriver *d) {
     /* RKVA_HIDE_10BIT: 8- and 10-bit AV1 share one profile, so a client that ignores the RT-format/P010 answers can
        still hand us a 10-bit stream with 8-bit surfaces (ffmpeg's CLI does).  Refuse before MPP sees it. */
     if (hide_10bit() && pp->bit_depth_idx) { LOG("av1: 10-bit stream refused (RKVA_HIDE_10BIT)"); return av1_refuse(c, d, pp, VA_STATUS_ERROR_UNSUPPORTED_RT_FORMAT); }
+    /* An imported surface is the client's buffer of one bit depth (see rk_copy_into_surface): a picture of the other
+       depth could not be written into it.  8- and 10-bit AV1 share one profile, so this is the first place the
+       mismatch shows; refuse before MPP decodes it rather than leave the client's buffer silently unwritten. */
+    {
+        RKSurface *irt = surface_by_id(d, c->render_target);
+        if (irt && irt->imported && (pp->bit_depth_idx != 0) != irt->rt_10bit) {
+            LOG("av1: %d-bit picture for imported surface 0x%x, which is %s: refused", pp->bit_depth_idx ? 10 : 8,
+                (unsigned)c->render_target, irt->rt_10bit ? "P010" : "NV12");
+            return av1_refuse(c, d, pp, VA_STATUS_ERROR_UNSUPPORTED_RT_FORMAT);
+        }
+    }
     /* A picture larger than the surface it is to be decoded into: the client kept its surface pool across a resolution
        increase.  ffmpeg does on an AV1 sequence change (libaom av1-1-b8-03-sizeup: 352x288 surfaces, 1280x720
        pictures): av1dec's get_pixel_format() returns early while the pixel format is unchanged, so ff_get_format --
