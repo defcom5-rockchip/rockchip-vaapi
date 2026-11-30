@@ -43,6 +43,7 @@ static VADRMPRIMESurfaceDescriptor prime2(int ten, int composed, uint32_t pitch,
 }
 
 static uintptr_t two_fds[2] = { 7, 8 };
+static uintptr_t wide_fd[1] = { (uintptr_t)0x100000005ULL };      /* not a file descriptor: must not be cut down to 5 */
 static VASurfaceAttribExternalBuffers extbuf(int ten, uint32_t pitch, uint32_t rows) {
     VASurfaceAttribExternalBuffers e;
     memset(&e, 0, sizeof e);
@@ -165,6 +166,9 @@ int main(void) {
     p2("fd -1",                                       d, 1280, 720, INVAL, 0, 0);
     p2("width 0",                                     prime2(0, 1, 1344, 736), 0, 720, INVAL, 0, 0);
     p2("8192 wide (beyond the advertised 7680)",      prime2(0, 1, 8192, 4320), 8192, 4320, INVAL, 0, 0);
+    p2("4336 high (beyond the advertised 4320)",      prime2(0, 1, 7680, 4336), 7680, 4336, INVAL, 0, 0);
+    p2("NV12 7680x4320, the largest advertised",      prime2(0, 1, 7680, 4320), 7680, 4320, OKAY, 7680, 4320);
+    p2("P010 7680x4320, the largest advertised",      prime2(1, 0, 15360, 4320), 7680, 4320, OKAY, 7680, 4320);
     d = prime2(0, 1, 65536, 4320); d.layers[0].offset[1] = 0xffff0000u; d.objects[0].size = 0;
     p2("a layout too large for the driver's arithmetic", d, 3840, 2160, INVAL, 0, 0);
 
@@ -178,6 +182,10 @@ int main(void) {
     e = extbuf(0, 1344, 736); e.data_size = 0;
     eb("DRM_PRIME size not stated",                   e, 0, 1280, 720, OKAY, 1344, 736, 7);
     eb("DRM_PRIME third surface, two buffers",        extbuf(0, 1344, 736), 2, 1280, 720, INVAL, 0, 0, 0);
+    if (sizeof(uintptr_t) > sizeof(int)) {
+        e = extbuf(0, 1344, 736); e.buffers = wide_fd; e.num_buffers = 1;
+        eb("DRM_PRIME buffer value beyond an int",        e, 0, 1280, 720, INVAL, 0, 0, 0);
+    }
     e = extbuf(0, 1344, 736); e.buffers = NULL;
     eb("DRM_PRIME no buffer list",                    e, 0, 1280, 720, INVAL, 0, 0, 0);
     e = extbuf(0, 1344, 736); e.num_planes = 3;

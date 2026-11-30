@@ -74,6 +74,9 @@ VAStatus rk_import_from_extbuf(const VASurfaceAttribExternalBuffers *e, unsigned
         REFUSE(VA_STATUS_ERROR_INVALID_PARAMETER, "%u planes, %u buffers for surface %u", e->num_planes, e->buffers ? e->num_buffers : 0u, idx + 1);
     if (e->offsets[0] != 0 || e->pitches[0] != e->pitches[1])
         REFUSE(VA_STATUS_ERROR_INVALID_PARAMETER, "luma offset %u, pitches %u / %u (luma at 0 and one pitch are needed)", e->offsets[0], e->pitches[0], e->pitches[1]);
+    /* buffers[] is uintptr_t; a value that is no fd must not be cut down to one (0x100000005 is not fd 5) */
+    if (e->buffers[idx] > (uintptr_t)INT_MAX)
+        REFUSE(VA_STATUS_ERROR_INVALID_PARAMETER, "buffer %u is 0x%llx, not a file descriptor", idx, (unsigned long long)e->buffers[idx]);
 
     im->fd = (int)e->buffers[idx]; im->ten = ten; im->pitch = e->pitches[0]; im->uv_offset = e->offsets[1];
     im->size = e->data_size;
