@@ -1059,10 +1059,16 @@ static VAStatus rk_CreateSurfaces2(VADriverContextP ctx,
     uint32_t mem_type = VA_SURFACE_ATTRIB_MEM_TYPE_VA;
     void    *ext      = NULL;
     for (unsigned i = 0; i < n_attribs; i++) {
-        if (attribs[i].type == VASurfaceAttribMemoryType && attribs[i].value.type == VAGenericValueTypeInteger)
-            mem_type = (uint32_t)attribs[i].value.value.i;
-        else if (attribs[i].type == VASurfaceAttribExternalBufferDescriptor && attribs[i].value.type == VAGenericValueTypePointer)
-            ext = attribs[i].value.value.p;
+        bool is_mem = attribs[i].type == VASurfaceAttribMemoryType, is_ext = attribs[i].type == VASurfaceAttribExternalBufferDescriptor;
+        /* A memory type that is not an integer, or a descriptor that is not a pointer, cannot be read.  Skipping it
+           would turn an import request back into a driver-allocated surface without a word. */
+        if ((is_mem && attribs[i].value.type != VAGenericValueTypeInteger) ||
+            (is_ext && attribs[i].value.type != VAGenericValueTypePointer)) {
+            LOG("CreateSurfaces2: attribute %d has value type %d, refused", (int)attribs[i].type, (int)attribs[i].value.type);
+            return VA_STATUS_ERROR_INVALID_PARAMETER;
+        }
+        if (is_mem) mem_type = (uint32_t)attribs[i].value.value.i;
+        else if (is_ext) ext = attribs[i].value.value.p;
     }
     /* A value that includes VA and comes with no buffer (a client passing the whole mask vaQuerySurfaceAttributes
        lists) names nothing to import: the driver allocates, as it did before the import existed. */

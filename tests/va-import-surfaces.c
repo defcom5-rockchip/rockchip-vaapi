@@ -611,6 +611,12 @@ static void run_rejects(VADisplay dpy) {
     attr_mem(a, VA_SURFACE_ATTRIB_MEM_TYPE_USER_PTR, &d);
     expect_refusal("memory type USER_PTR", vaCreateSurfaces(dpy, VA_RT_FORMAT_YUV420, w, h, sid, 1, a, 2), dpy, sid, 1);
 
+    fill_prime2(&d, &g, w, h, false, true);
+    attr_mem(a, VA_SURFACE_ATTRIB_MEM_TYPE_DRM_PRIME_2, &d); a[0].value.type = VAGenericValueTypePointer; a[0].value.value.p = &d;
+    expect_refusal("a memory type attribute that is not an integer", vaCreateSurfaces(dpy, VA_RT_FORMAT_YUV420, w, h, sid, 1, a, 2), dpy, sid, 1);
+    attr_mem(a, VA_SURFACE_ATTRIB_MEM_TYPE_DRM_PRIME_2, &d); a[1].value.type = VAGenericValueTypeInteger; a[1].value.value.i = g.fd;
+    expect_refusal("a descriptor attribute that is not a pointer", vaCreateSurfaces(dpy, VA_RT_FORMAT_YUV420, w, h, sid, 1, a, 2), dpy, sid, 1);
+
     /* not an import: the whole mask the driver lists, and no buffer.  The driver allocates, as it always did. */
     attr_mem(a, VA_SURFACE_ATTRIB_MEM_TYPE_VA | VA_SURFACE_ATTRIB_MEM_TYPE_DRM_PRIME_2, NULL);
     st = vaCreateSurfaces(dpy, VA_RT_FORMAT_YUV420, w, h, sid, 1, a, 1);
