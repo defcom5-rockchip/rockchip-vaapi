@@ -1570,6 +1570,9 @@ static int rk_copy_into_surface(MppFrame frame, RKSurface *s, VASurfaceID sid, M
             (unsigned)sid, s->imp_rows, copy_h);
         copy_h = s->imp_rows;
     }
+    /* chroma rows the RKVA_DUMP debug valve below may read back from the destination: all of the layout's for the
+       driver's own buffer, only those the buffer has for a client's */
+    int dump_uv_rows = (s->imported && dbuf == s->priv_buf && s->imp_rows < dst_vs) ? s->imp_rows / 2 : dst_vs / 2;
 #ifdef HAVE_RGA
     /* Offload the plane copy to RGA, the RK3588 2D blitter, which handles
        strided NV12->NV12 in hardware, dma-buf to dma-buf.  At 4K the CPU
@@ -1659,7 +1662,7 @@ static int rk_copy_into_surface(MppFrame frame, RKSurface *s, VASurfaceID sid, M
                         if (df) {
                             const uint8_t *dp = (const uint8_t *)dst;
                             fwrite(dp, 1, (size_t)dst_hs * 2 * dst_vs, df);
-                            fwrite(dp + (size_t)dst_hs * 2 * dst_vs, 1, (size_t)dst_hs * 2 * (dst_vs / 2), df);
+                            fwrite(dp + (size_t)dst_hs * 2 * dst_vs, 1, (size_t)dst_hs * 2 * dump_uv_rows, df);
                             fclose(df);
                             dumped_rga = 1;
                             LOG("rga: dumped P010 frame %dx%d stride=%d to %s", copy_w, copy_h, dst_hs, dump);
@@ -1700,7 +1703,7 @@ static int rk_copy_into_surface(MppFrame frame, RKSurface *s, VASurfaceID sid, M
             FILE *df = fopen(dump, "wb");
             if (df) {
                 fwrite(dy, 1, (size_t)dst_hs * 2 * dst_vs, df);          /* Y  */
-                fwrite(du, 1, (size_t)dst_hs * 2 * (dst_vs / 2), df);    /* UV */
+                fwrite(du, 1, (size_t)dst_hs * 2 * dump_uv_rows, df);    /* UV */
                 fclose(df);
                 dumped = 1;
                 LOG("deepink: dumped P010 frame %dx%d stride=%d to %s",
