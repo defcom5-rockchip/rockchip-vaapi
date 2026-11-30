@@ -1058,7 +1058,9 @@ static VAStatus rk_CreateSurfaces2(VADriverContextP ctx,
         else if (attribs[i].type == VASurfaceAttribExternalBufferDescriptor && attribs[i].value.type == VAGenericValueTypePointer)
             ext = attribs[i].value.value.p;
     }
-    if (mem_type == VA_SURFACE_ATTRIB_MEM_TYPE_VA)
+    /* A value that includes VA and comes with no buffer (a client passing the whole mask vaQuerySurfaceAttributes
+       lists) names nothing to import: the driver allocates, as it did before the import existed. */
+    if (mem_type == VA_SURFACE_ATTRIB_MEM_TYPE_VA || ((mem_type & VA_SURFACE_ATTRIB_MEM_TYPE_VA) && !ext))
         return create_surfaces_impl(ctx, (int)width, (int)height, ten, (int)n, ids, NULL);
     if (mem_type != VA_SURFACE_ATTRIB_MEM_TYPE_DRM_PRIME_2 && mem_type != VA_SURFACE_ATTRIB_MEM_TYPE_DRM_PRIME) {
         LOG("CreateSurfaces2: memory type 0x%x is not supported (VA, DRM_PRIME, DRM_PRIME_2)", mem_type);

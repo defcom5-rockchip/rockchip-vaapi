@@ -596,6 +596,12 @@ static void run_rejects(VADisplay dpy) {
     attr_mem(a, VA_SURFACE_ATTRIB_MEM_TYPE_USER_PTR, &d);
     expect_refusal("memory type USER_PTR", vaCreateSurfaces(dpy, VA_RT_FORMAT_YUV420, w, h, sid, 1, a, 2), dpy, sid, 1);
 
+    /* not an import: the whole mask the driver lists, and no buffer.  The driver allocates, as it always did. */
+    attr_mem(a, VA_SURFACE_ATTRIB_MEM_TYPE_VA | VA_SURFACE_ATTRIB_MEM_TYPE_DRM_PRIME_2, NULL);
+    st = vaCreateSurfaces(dpy, VA_RT_FORMAT_YUV420, w, h, sid, 1, a, 1);
+    if (st != VA_STATUS_SUCCESS) FAIL("memory type VA|DRM_PRIME_2 without a buffer was refused (%s): it must allocate", vaErrorStr(st));
+    else { OK("memory type VA|DRM_PRIME_2 without a buffer: allocated by the driver"); vaDestroySurfaces(dpy, sid, 1); }
+
     fill_extbuf(&e, fds, &g, 1, w, h, false);
     expect_refusal("DRM_PRIME: two surfaces, one buffer", import_extbuf(dpy, &e, w, h, false, sid, 2), dpy, sid, 2);
     fill_extbuf(&e, fds, &g, 1, w, h, false); e.pitches[1] = pitch * 2;
