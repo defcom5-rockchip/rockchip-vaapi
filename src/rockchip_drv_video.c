@@ -379,6 +379,13 @@ typedef struct {
     int          waiters;
     bool         dying;
     bool         pre_exported;   /* exported before anything was decoded into it (Chromium's import at creation) */
+    /* Imported surface: vaCreateSurfaces was given the client's own dma-buf (VASurfaceAttribMemoryType = DRM_PRIME
+       or DRM_PRIME_2 plus an external buffer descriptor, see surface_import).  priv_buf is then that buffer (an MPP
+       import of it, no priv_group), prime_fd a dup of it and hstride/vstride the client's layout, so every reader
+       and writer of priv_buf works on the client's memory.  Set once at creation, never changed. */
+    bool         imported;
+    int          imp_rows;       /* picture rows the client's buffer can take (its chroma plane may be shorter than vstride / 2) */
+    size_t       imp_size;       /* usable bytes of the client's buffer */
     pthread_mutex_t  lock;
     pthread_cond_t   cond;
 } RKSurface;
@@ -745,10 +752,116 @@ static void surface_slot_release(RKDriver *d, RKSurface *s) {
     pthread_mutex_unlock(&d->obj_lock);
 }
 
-/* vaCreateSurfaces (old API, redirected) */
+/* ── imported surfaces ───────────────────────────────────────────
+ * vaCreateSurfaces with VASurfaceAttribMemoryType = DRM_PRIME_2 (a VADRMPRIMESurfaceDescriptor) or DRM_PRIME (a
+ * VASurfaceAttribExternalBuffers) asks for a surface that IS the client's dma-buf.  Until 4.0.0 the request was
+ * answered with success and a private buffer: the client decoded into memory nobody displayed and kept showing its own
+ * buffer's old content.  Chromium does exactly that when it re-initialises a decoder without a change of frame format
+ * (YouTube switching VP9 -> AV1 at one resolution): it destroys its VA surfaces, keeps its frame pool and imports each
+ * pooled dma-buf as a new surface (VaapiVideoDecoder::CreateSurface -> CreateVASurfaceForPixmap, DRM_PRIME for a driver
+ * it does not know by name).  Picture frozen on the last frames of the old stream, sound running, twice the buffers.
+ *
+ * What an imported surface is here:
+ *  - priv_buf = the client's buffer (mpp_buffer_import: MPP takes its own dup of the fd and maps it), prime_fd = our
+ *    dup.  The client's fd is never closed and never kept: the client may close it at once, the buffer lives while the
+ *    surface does and DestroySurfaces drops exactly these two references.
+ *  - The layout is the client's: hstride = pitch in samples, vstride = chroma offset / pitch.  The decode copy
+ *    (rk_copy_into_surface) already re-strides every picture into the surface's own layout, 8-bit rows as they are and
+ *    10-bit NV15 repacked to P010 (RGA3 when the pitch suits it, the CPU otherwise), so pictures land in the client's
+ *    buffer with no new copy code.  The copy needs luma at byte 0, both planes at one pitch and chroma at a whole
+ *    number of rows: any other description is refused, as are a fourcc other than NV12/P010, a modifier other than
+ *    linear, planes spread over several objects, a pitch narrower than the picture, a buffer too small for the
+ *    picture, a read-only fd and a fd that is no dma-buf.  Never a silent private buffer again.
+ *  - A picture larger than the buffer (codecs that change size inside one context) is cropped to what fits
+ *    (imp_rows / hstride); AV1 refuses such a picture for an importer before it is decoded (do_av1_decode_locked).
+ *  - Zero-copy never applies (assign_mpp_frame): the client samples its own buffer, so holding MPP's frame instead of
+ *    copying would freeze it again.  surface_grow never applies: the buffer is not ours to replace.
+ *  - pre_exported is set: the client holds the buffer and reads it outside VA, whenever it likes.  That is the
+ *    importer case of the AV1 pacing (RKContext.importer, av1_pace), so a decoder re-created over imported surfaces
+ *    gets the start window and the early forcing like a decoder whose surfaces were exported before decoding.
+ *  - CPU writes into it are bracketed with DMA_BUF_IOCTL_SYNC: the buffer may come from a cached heap or a GPU
+ *    allocator, where a write without it need not be visible to the device that reads it.
+ */
+#include <linux/dma-buf.h>
+#include "import.h"       /* RkImport and the descriptor checks: rk_import_from_prime2 / _from_extbuf / _layout / _need */
+
+/* Back a claimed surface slot with the client's dma-buf (layout already checked by rk_import_layout).  On failure
+   nothing is left open and the slot is untouched. */
+static VAStatus surface_import(RKSurface *surf, const RkImport *im, int hs, int vs, unsigned height) {
+    int fd = fcntl(im->fd, F_DUPFD_CLOEXEC, 3);    /* our own reference; 3: MPP asserts on fd 0 */
+    if (fd < 0) {
+        LOG("CreateSurfaces: import refused: fd %d cannot be duplicated (errno %d)", im->fd, errno);
+        return VA_STATUS_ERROR_INVALID_PARAMETER;
+    }
+    VAStatus st = VA_STATUS_SUCCESS;
+    /* a dma-buf answers the sync ioctl and tells its size to lseek; anything else is not DRM PRIME memory */
+    struct dma_buf_sync probe = { .flags = DMA_BUF_SYNC_START | DMA_BUF_SYNC_READ };
+    off_t end = -1;
+    if (ioctl(fd, DMA_BUF_IOCTL_SYNC, &probe) != 0) {
+        LOG("CreateSurfaces: import refused: fd %d is not a dma-buf (errno %d)", im->fd, errno);
+        st = VA_STATUS_ERROR_UNSUPPORTED_MEMORY_TYPE;
+    } else {
+        probe.flags = DMA_BUF_SYNC_END | DMA_BUF_SYNC_READ;
+        ioctl(fd, DMA_BUF_IOCTL_SYNC, &probe);
+        end = lseek(fd, 0, SEEK_END);
+    }
+    uint64_t real = end > 0 ? (uint64_t)end : im->size;            /* what gets mapped */
+    uint64_t usable = (im->size && im->size < real) ? im->size : real;
+    if (st == VA_STATUS_SUCCESS && usable < rk_import_need(im, height)) {
+        LOG("CreateSurfaces: import refused: the buffer has %llu bytes, the picture needs %llu",
+            (unsigned long long)usable, (unsigned long long)rk_import_need(im, height));
+        st = VA_STATUS_ERROR_INVALID_PARAMETER;
+    }
+    if (st == VA_STATUS_SUCCESS && (fcntl(fd, F_GETFL) & O_ACCMODE) != O_RDWR) {
+        LOG("CreateSurfaces: import refused: fd %d is not open for writing, the decoder could not fill it", im->fd);
+        st = VA_STATUS_ERROR_UNSUPPORTED_MEMORY_TYPE;
+    }
+    MppBuffer buf = NULL;
+    if (st == VA_STATUS_SUCCESS) {
+        MppBufferInfo info;
+        memset(&info, 0, sizeof info);
+        info.type = MPP_BUFFER_TYPE_DRM;           /* the allocator the surfaces' own buffers use; its import dups the fd */
+        info.fd   = fd;
+        info.size = (size_t)real;
+        if (mpp_buffer_import(&buf, &info) != MPP_OK || !buf) {
+            LOG("CreateSurfaces: import FAILED: MPP could not take fd %d (%llu bytes)", im->fd, (unsigned long long)real);
+            buf = NULL;
+            st = VA_STATUS_ERROR_ALLOCATION_FAILED;
+        } else if (!mpp_buffer_get_ptr(buf)) {     /* map it now: a copy must never find it unmappable */
+            LOG("CreateSurfaces: import refused: fd %d cannot be mapped", im->fd);
+            st = VA_STATUS_ERROR_UNSUPPORTED_MEMORY_TYPE;
+        }
+    }
+    if (st != VA_STATUS_SUCCESS) {
+        if (buf) mpp_buffer_put(buf);
+        close(fd);
+        return st;
+    }
+    uint64_t rows = (usable - im->uv_offset) / im->pitch * 2;      /* two picture rows per chroma row that fits */
+    surf->priv_group   = NULL;
+    surf->priv_buf     = buf;
+    surf->prime_fd     = fd;
+    surf->hstride      = hs;
+    surf->vstride      = vs;
+    surf->rt_10bit     = im->ten;
+    surf->imported     = true;
+    surf->pre_exported = true;                     /* the client reads it outside VA: an importer for the AV1 pacing */
+    surf->imp_rows     = rows < (uint64_t)vs ? (int)rows : vs;
+    surf->imp_size     = (size_t)usable;
+    return VA_STATUS_SUCCESS;
+}
+
+/* CPU access to a client's buffer, around the decode copy (see the notes above). */
+static void import_cpu_access(int fd, bool begin) {
+    struct dma_buf_sync s = { .flags = (begin ? DMA_BUF_SYNC_START : DMA_BUF_SYNC_END) | DMA_BUF_SYNC_WRITE };
+    if (fd >= 0) ioctl(fd, DMA_BUF_IOCTL_SYNC, &s);
+}
+
+/* vaCreateSurfaces (old API, redirected).  imports: NULL to allocate each surface's buffer here; otherwise one
+   client buffer per surface, already checked by rk_import_layout against this width and height. */
 static VAStatus create_surfaces_impl(VADriverContextP ctx,
                                      int width, int height, bool rt_10bit,
-                                     int n, VASurfaceID *ids) {
+                                     int n, VASurfaceID *ids, const RkImport *imports) {
     RKDriver *d = drv_from_ctx(ctx);
 
     int allocated = 0;
@@ -786,6 +899,32 @@ static VAStatus create_surfaces_impl(VADriverContextP ctx,
         surf->rt_10bit = rt_10bit;
         surf->prime_fd = -1;
 
+        if (imports) {
+            /* The client's own dma-buf is the surface (see "imported surfaces" above): no placeholder. */
+            int ihs = 0, ivs = 0;
+            char why[RK_IMPORT_WHY] = "";
+            VAStatus ist = rk_import_layout(&imports[s], (unsigned)width, (unsigned)height, &ihs, &ivs, why);
+            if (ist != VA_STATUS_SUCCESS) LOG("CreateSurfaces: import refused: %s", why);
+            else ist = surface_import(surf, &imports[s], ihs, ivs, (unsigned)height);
+            if (ist != VA_STATUS_SUCCESS) {
+                /* all or nothing, as for an allocation failure below: give back the surfaces made so far */
+                for (int j = 0; j < allocated; j++) {
+                    unsigned idx = ids[j] - SURFACE_ID_BASE;
+                    RKSurface *rb = &d->surfaces[idx];
+                    if (rb->prime_fd >= 0) close(rb->prime_fd);
+                    if (rb->priv_buf)   mpp_buffer_put(rb->priv_buf);
+                    if (rb->priv_group) mpp_buffer_group_put(rb->priv_group);
+                    pthread_mutex_destroy(&rb->lock);
+                    pthread_cond_destroy(&rb->cond);
+                    surface_slot_release(d, rb);
+                }
+                surface_slot_release(d, surf);
+                return ist;
+            }
+            LOG("CreateSurfaces: surface %ux%u imported from client fd=%d: prime_fd=%d %s pitch=%u chroma at %u (stride %dx%d), %zu bytes usable, %d rows",
+                (unsigned)width, (unsigned)height, imports[s].fd, surf->prime_fd, surf->rt_10bit ? "P010" : "NV12",
+                imports[s].pitch, imports[s].uv_offset, surf->hstride, surf->vstride, surf->imp_size, surf->imp_rows);
+        } else
         /* Pre-allocate placeholder DMA-BUF so ExportSurfaceHandle succeeds
          * before any decode (e.g. Firefox's DMABUF capability probe). */
         {
@@ -907,13 +1046,56 @@ static VAStatus rk_CreateSurfaces2(VADriverContextP ctx,
             else if (fcc == VA_FOURCC_NV12) ten = false;
         }
     }
-    return create_surfaces_impl(ctx, (int)width, (int)height, ten, (int)n, ids);
+    /* Where the surface's memory comes from.  No memory type, or VA: the driver allocates, as always (a descriptor
+       sent along with it is ignored, as before).  DRM_PRIME_2 / DRM_PRIME: the client's dma-buf becomes the surface
+       ("imported surfaces" above).  Any other type cannot be honoured and is refused: a surface that silently is
+       not the memory the client named shows the client stale pictures. */
+    uint32_t mem_type = VA_SURFACE_ATTRIB_MEM_TYPE_VA;
+    void    *ext      = NULL;
+    for (unsigned i = 0; i < n_attribs; i++) {
+        if (attribs[i].type == VASurfaceAttribMemoryType && attribs[i].value.type == VAGenericValueTypeInteger)
+            mem_type = (uint32_t)attribs[i].value.value.i;
+        else if (attribs[i].type == VASurfaceAttribExternalBufferDescriptor && attribs[i].value.type == VAGenericValueTypePointer)
+            ext = attribs[i].value.value.p;
+    }
+    if (mem_type == VA_SURFACE_ATTRIB_MEM_TYPE_VA)
+        return create_surfaces_impl(ctx, (int)width, (int)height, ten, (int)n, ids, NULL);
+    if (mem_type != VA_SURFACE_ATTRIB_MEM_TYPE_DRM_PRIME_2 && mem_type != VA_SURFACE_ATTRIB_MEM_TYPE_DRM_PRIME) {
+        LOG("CreateSurfaces2: memory type 0x%x is not supported (VA, DRM_PRIME, DRM_PRIME_2)", mem_type);
+        return VA_STATUS_ERROR_UNSUPPORTED_MEMORY_TYPE;
+    }
+    if (!ext || n < 1 || n > MAX_SURFACES) {
+        LOG("CreateSurfaces2: import refused: %s, %u surfaces", ext ? "descriptor given" : "no external buffer descriptor", n);
+        return VA_STATUS_ERROR_INVALID_PARAMETER;
+    }
+    bool prime2 = mem_type == VA_SURFACE_ATTRIB_MEM_TYPE_DRM_PRIME_2;
+    if (prime2 && n != 1) {                        /* one descriptor names one buffer */
+        LOG("CreateSurfaces2: import refused: %u surfaces from one DRM_PRIME_2 descriptor", n);
+        return VA_STATUS_ERROR_INVALID_PARAMETER;
+    }
+    RkImport *im = calloc(n, sizeof *im);
+    if (!im) return VA_STATUS_ERROR_ALLOCATION_FAILED;
+    VAStatus st = VA_STATUS_SUCCESS;
+    for (unsigned i = 0; i < n && st == VA_STATUS_SUCCESS; i++) {
+        int hs, vs;
+        char why[RK_IMPORT_WHY] = "";
+        st = prime2 ? rk_import_from_prime2((const VADRMPRIMESurfaceDescriptor *)ext, &im[i], why)
+                    : rk_import_from_extbuf((const VASurfaceAttribExternalBuffers *)ext, i, &im[i], why);
+        /* every buffer is checked before the first surface is made */
+        if (st == VA_STATUS_SUCCESS) st = rk_import_layout(&im[i], width, height, &hs, &vs, why);
+        if (st != VA_STATUS_SUCCESS) LOG("CreateSurfaces2: import refused (surface %u of %u): %s", i + 1, n, why);
+    }
+    /* the surface is what the buffer holds: its fourcc decides the depth, whatever the RT format said */
+    if (st == VA_STATUS_SUCCESS)
+        st = create_surfaces_impl(ctx, (int)width, (int)height, im[0].ten, (int)n, ids, im);
+    free(im);
+    return st;
 }
 
 static VAStatus rk_CreateSurfaces(VADriverContextP ctx,
                                    int width, int height, int format,
                                    int n, VASurfaceID *ids) {
-    return create_surfaces_impl(ctx, width, height, (format & 0x100) != 0, n, ids);
+    return create_surfaces_impl(ctx, width, height, (format & 0x100) != 0, n, ids, NULL);
 }
 
 static VAStatus rk_CreateContext(VADriverContextP ctx,
@@ -1352,6 +1534,12 @@ static int rk_copy_into_surface(MppFrame frame, RKSurface *s, VASurfaceID sid, M
         if (copy_w > dst_hs) copy_w = dst_hs;
         if (copy_h > dst_vs) copy_h = dst_vs;
     }
+    /* A client's own buffer (imported surface) may end before vstride / 2 chroma rows: never write past what it has. */
+    if (s->imported && dbuf == s->priv_buf && copy_h > s->imp_rows) {
+        LOG("assign_mpp_frame: WARNING imported surface=0x%x has room for %d rows, MPP decoded %d — cropping",
+            (unsigned)sid, s->imp_rows, copy_h);
+        copy_h = s->imp_rows;
+    }
 #ifdef HAVE_RGA
     /* Offload the plane copy to RGA, the RK3588 2D blitter, which handles
        strided NV12->NV12 in hardware, dma-buf to dma-buf.  At 4K the CPU
@@ -1608,6 +1796,7 @@ static void assign_mpp_frame(MppFrame frame, RKContext *c, RKDriver *d)
     /* 8-bit zero-copy: keep MPP's frame (see RKSurface.zc_frame) */
     int zfd = buf ? mpp_buffer_get_fd(buf) : -1;
     if (zc_enabled() && __atomic_load_n(&c->zc_ok, __ATOMIC_ACQUIRE) &&
+        !s->imported &&                          /* the client samples its own buffer: the picture must be copied into it */
         !MPP_FRAME_FMT_IS_YUV_10BIT(ffmt) && (ffmt & MPP_FRAME_FMT_MASK) == MPP_FMT_YUV420SP &&
         zfd > 0 && fwidth > 0 && fheight > 0 && fhs >= fwidth && fvs >= fheight &&
         /* invariant 2: an exported pitch is 64-aligned (a 16-aligned one green-screens the RK3588 EGL importer,
@@ -1654,7 +1843,12 @@ static void assign_mpp_frame(MppFrame frame, RKContext *c, RKDriver *d)
     MppBuffer dbuf = s->priv_buf; int dhs = s->hstride, dvs = s->vstride;
     if (dbuf) mpp_buffer_inc_ref(dbuf);
     pthread_mutex_unlock(&s->lock);
+    /* an imported surface: the copy writes the client's dma-buf, which wants its CPU access announced (MPP's fd of
+       the buffer is valid while we hold dbuf) */
+    int sync_fd = (dbuf && s->imported) ? mpp_buffer_get_fd(dbuf) : -1;
+    import_cpu_access(sync_fd, true);
     int copied = rk_copy_into_surface(frame, s, sid, dbuf, dhs, dvs, &copy_w, &copy_h);
+    import_cpu_access(sync_fd, false);
     if (dbuf) mpp_buffer_put(dbuf);
     long long t_copy1 = rk_now_us();
     mpp_frame_deinit(&frame);
@@ -2608,6 +2802,7 @@ static bool surface_grow(RKSurface *s, VASurfaceID sid, unsigned w, unsigned h)
 {
     unsigned hs = (w + 63u) & ~63u, vs = (h + 15u) & ~15u;
     MppBufferGroup grp = NULL; MppBuffer buf = NULL;
+    if (s->imported) return false;               /* the client's own buffer: not ours to replace (the caller's pre_exported test says so too) */
     if (mpp_buffer_group_get_internal(&grp, MPP_BUFFER_TYPE_DRM) != MPP_OK ||
         mpp_buffer_get(grp, &buf, (size_t)hs * vs * 3) != MPP_OK) {
         if (buf) mpp_buffer_put(buf);
@@ -3156,6 +3351,8 @@ static VAStatus rk_ExportSurfaceHandle(VADriverContextP ctx,
     bool decoded = s->decoded;
     bool is_placeholder = !zc && (s->priv_buf != NULL);
     bool is_10bit = surf_is_10bit(s);
+    /* an imported surface hands back the client's own buffer, described as the client described it: its real size */
+    uint32_t isz = !s->imported ? 0u : s->imp_size > 0xffffffffu ? 0xffffffffu : (uint32_t)s->imp_size;
     int export_fd = fd >= 0 ? dup(fd) : -1;   /* under the lock: the held frame cannot be released meanwhile */
     if (zc && export_fd >= 0) s->zc_exported = true;
     pthread_mutex_unlock(&s->lock);
@@ -3189,7 +3386,7 @@ static VAStatus rk_ExportSurfaceHandle(VADriverContextP ctx,
     if (!is_10bit && composed) {
         desc->fourcc     = VA_FOURCC_NV12;
         desc->num_layers = 1;
-        desc->objects[0].size           = zc ? (uint32_t)zsize : (uint32_t)(hs * vs * 3 / 2);
+        desc->objects[0].size           = zc ? (uint32_t)zsize : isz ? isz : (uint32_t)(hs * vs * 3 / 2);
         desc->layers[0].drm_format      = RK_DRM_FORMAT_NV12;
         desc->layers[0].num_planes      = 2;
         desc->layers[0].object_index[0] = 0;
@@ -3203,7 +3400,7 @@ static VAStatus rk_ExportSurfaceHandle(VADriverContextP ctx,
     if (is_10bit && composed) {
         desc->fourcc     = VA_FOURCC_P010;
         desc->num_layers = 1;
-        desc->objects[0].size           = (uint32_t)(hs * vs * 3);
+        desc->objects[0].size           = isz ? isz : (uint32_t)(hs * vs * 3);
         desc->layers[0].drm_format      = RK_DRM_FORMAT_P010;
         desc->layers[0].num_planes      = 2;
         desc->layers[0].object_index[0] = 0;
@@ -3227,7 +3424,7 @@ static VAStatus rk_ExportSurfaceHandle(VADriverContextP ctx,
          * UV offset = hs*vs*2 (Y plane size in bytes).
          */
         desc->fourcc                         = VA_FOURCC_P010;
-        desc->objects[0].size                = (uint32_t)(hs * vs * 3);
+        desc->objects[0].size                = isz ? isz : (uint32_t)(hs * vs * 3);
         /* Y plane */
         desc->layers[0].drm_format           = RK_DRM_FORMAT_R16;
         desc->layers[0].num_planes           = 1;
@@ -3249,7 +3446,7 @@ static VAStatus rk_ExportSurfaceHandle(VADriverContextP ctx,
          *   layer 1 → DRM_FORMAT_GR88 (UV, interleaved chroma, 2 bytes/px)
          */
         desc->fourcc                         = VA_FOURCC_NV12;
-        desc->objects[0].size                = zc ? (uint32_t)zsize : (uint32_t)(hs * vs * 3 / 2);
+        desc->objects[0].size                = zc ? (uint32_t)zsize : isz ? isz : (uint32_t)(hs * vs * 3 / 2);
         /* Y plane */
         desc->layers[0].drm_format           = RK_DRM_FORMAT_R8;
         desc->layers[0].num_planes           = 1;
@@ -3342,6 +3539,8 @@ static VAStatus rk_DeriveImage(VADriverContextP ctx,
     b->data     = ptr;          /* alias the decoded surface */
     b->borrowed = true;
     b->size     = (unsigned int)(hs * vs * 3 / 2);
+    /* an imported surface: the client's buffer may end before vstride / 2 chroma rows */
+    if (s->imported && (size_t)b->size > s->imp_size) b->size = (unsigned int)s->imp_size;
 
     memset(image, 0, sizeof(*image));
     image->image_id           = buf_id;
@@ -3356,7 +3555,7 @@ static VAStatus rk_DeriveImage(VADriverContextP ctx,
     image->pitches[1]         = (unsigned int)hs;
     image->offsets[0]         = 0;
     image->offsets[1]         = (unsigned int)(hs * vs);
-    image->data_size          = (unsigned int)(hs * vs * 3 / 2);
+    image->data_size          = b->size;
     LOG("DeriveImage: surface=0x%x %dx%d %s pitch=%d -> image=0x%x",
         sid, s->width, s->height, i10 ? "P010" : "NV12", hs, (unsigned)buf_id);
     return VA_STATUS_SUCCESS;

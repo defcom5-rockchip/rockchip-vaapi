@@ -24,7 +24,7 @@ LDFLAGS += $(RGA_LIBS)
 endif
 
 TARGET  := rockchip_drv_video.so
-SRCS    := src/rockchip_drv_video.c src/h264.c src/hevc.c src/av1.c src/av1/gstav1bitwriter.c src/av1/gstcompat.c
+SRCS    := src/rockchip_drv_video.c src/import.c src/h264.c src/hevc.c src/av1.c src/av1/gstav1bitwriter.c src/av1/gstcompat.c
 OBJS    := $(SRCS:.c=.o)
 INSTALL_DIR := /usr/lib/aarch64-linux-gnu/dri
 
