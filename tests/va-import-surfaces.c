@@ -20,14 +20,38 @@
  *               dma-bufs imported again, one vaCreateSurfaces(DRM_PRIME) call each, plus one new driver-allocated
  *               surface in the same context, and the second clip decoded: every frame must show the second clip
  *               (an old driver leaves the first clip in the re-imported ones: "the stale-picture bug")
- *   rejects     descriptions the driver cannot honour must fail, one by one
+ *   crop        a buffer with room for half the clip's height (its chroma plane is short) and the clip's full
+ *               pictures: only what fits may be written
+ *   depth       a buffer of the other bit depth than the stream: nothing may be written, vaEndPicture must refuse
+ *               the picture when the profile names the depth, vaSyncSurface must report an error when it does not
+ *               (the context is then opened with the wrong VP9 profile on purpose), and the surface must go on
+ *               describing itself as it was created
+ *   no sync     a surface exported again after a second decode (which turns the driver's zero-copy on), then another
+ *               imported surface read without vaSyncSurface: the picture must be in the client's buffer
+ *   pending     decoder and surfaces destroyed while pictures are still being decoded
+ *   id reuse    a finished surface kept past its decoder and used while the next decoder, which gets the same context
+ *               id, exists
+ *   rejects     descriptions the driver cannot honour must fail, one by one, each with the status that fits; the
+ *               count of open descriptors must be the same before and after
+ *
+ * What this test cannot show:
+ *   - AV1.  The failure in the field was VP9 -> AV1, and the AV1 path has code of its own for imported surfaces (the
+ *     refusal of a picture of the other depth, the importer classification, the start window).  A VA client has to
+ *     supply every AV1 picture parameter, which needs a stream parser this file does not have; the clips are VP9 and
+ *     VP8.  AV1 on imported surfaces is checked by the browser run only (YouTube VP9 -> AV1 in Chromium).
+ *   - That the id-reuse stage would fail without the fix it is about: what goes wrong there is the AV1 pacing of the
+ *     new decoder, which cannot be seen from here.  The stage only shows that the old surface still works.
+ *   - Cache synchronisation: the default heap is uncached, and a CPU reading what a CPU wrote sees it either way.
+ *   - "The same buffer" is judged by st_ino, which needs a kernel that gives every dma-buf its own inode (6.1 does).
+ * Whatever a run could not check is named on its last line.
  *
  * Build (on the board):
  *   cc -O2 -Wall -o va-import-surfaces tests/va-import-surfaces.c -lva -lva-drm
- * Clips: two short clips of one size and bit depth without hidden frames, e.g.
- *   ffmpeg -f lavfi -i testsrc2=size=1280x720:rate=30 -frames:v 8 -c:v libvpx-vp9 -pix_fmt yuv420p \
+ * Clips: two short clips of one size and bit depth without hidden frames, the first one VP9, at a size where the
+ * driver's own layout has more rows than the picture (1920x1080: 1088), e.g.
+ *   ffmpeg -f lavfi -i testsrc2=size=1920x1080:rate=30 -frames:v 8 -c:v libvpx-vp9 -pix_fmt yuv420p \
  *          -auto-alt-ref 0 -lag-in-frames 0 a-vp9.ivf
- *   ffmpeg -f lavfi -i smptebars=size=1280x720:rate=30 -frames:v 8 -c:v libvpx -pix_fmt yuv420p \
+ *   ffmpeg -f lavfi -i mandelbrot=size=1920x1080:rate=30 -frames:v 8 -c:v libvpx -pix_fmt yuv420p \
  *          -auto-alt-ref 0 -lag-in-frames 0 b-vp8.ivf
  * (tests/va-import-surfaces.sh makes them, a 10-bit pair too, builds this file and runs it.)
  * Run:
@@ -49,6 +73,8 @@
 #include <sys/mman.h>
 #include <sys/ioctl.h>
 #include <sys/stat.h>
+#include <dirent.h>
+#include <time.h>
 #include <linux/dma-heap.h>
 #include <linux/dma-buf.h>
 #include <linux/udmabuf.h>
@@ -65,11 +91,30 @@
 #define DRM_GR1616 FOURCC('G','R','3','2')
 #define MAX_PICS   8
 #define SENTINEL   0x5a
+#define E_FORMAT_  VA_STATUS_ERROR_UNSUPPORTED_RT_FORMAT
 #define SKIP       77
 
 static int failures;
 #define FAIL(...) do { printf("  FAIL: " __VA_ARGS__); printf("\n"); failures++; } while (0)
 #define OK(...)   do { printf("  ok:   " __VA_ARGS__); printf("\n"); } while (0)
+
+/* what could not be checked in this run: named on the last line, so that a PASS says what it does not cover */
+static char not_run[512];
+static void note_not_run(const char *what) {
+    if (strstr(not_run, what)) return;
+    size_t n = strlen(not_run);
+    snprintf(not_run + n, sizeof not_run - n, "%s%s", n ? "; " : "", what);
+    printf("  note: not run: %s\n", what);
+}
+
+/* open file descriptors of this process: a refusal or a destroy that leaves one behind shows here */
+static int nfds(void) {
+    int n = 0; DIR *d = opendir("/proc/self/fd"); struct dirent *e;
+    if (!d) return -1;
+    while ((e = readdir(d))) if (e->d_name[0] != '.') n++;
+    closedir(d);
+    return n - 1;                                         /* the directory's own descriptor */
+}
 
 /* ── clips (IVF) ─────────────────────────────────────────────────────────── */
 typedef struct {
@@ -80,6 +125,7 @@ typedef struct {
     uint8_t    *data[MAX_PICS];
     uint32_t    size[MAX_PICS];
     uint64_t    ref[MAX_PICS];           /* picture hashes from ordinary surfaces */
+    uint64_t    top[MAX_PICS];           /* the same for the top half of each picture (the crop stage) */
 } Clip;
 
 static uint32_t rd32(const uint8_t *p) { return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24); }
@@ -146,6 +192,7 @@ typedef struct {
     uint8_t *map;
     size_t   size;
     uint32_t pitch, rows;                /* bytes per row; luma rows before the chroma plane */
+    size_t   stated;                     /* the size the descriptor states: the whole buffer unless a stage says less */
     ino_t    ino;
 } Buf;
 
@@ -190,6 +237,7 @@ static int buf_make(Buf *b, uint32_t pitch, uint32_t rows) {
     memset(b, 0, sizeof *b);
     b->pitch = pitch; b->rows = rows;
     b->size = (size_t)pitch * rows + (size_t)pitch * (rows / 2);
+    b->stated = b->size;
     b->fd = heap_alloc(b->size, O_RDWR | O_CLOEXEC);
     if (b->fd < 0) { printf("dma-heap %s: allocation of %zu bytes failed: %s\n", heap_name, b->size, strerror(errno)); return -1; }
     struct stat st;
@@ -245,7 +293,7 @@ static void fill_prime2(VADRMPRIMESurfaceDescriptor *d, const Buf *b, int w, int
     d->fourcc = ten ? VA_FOURCC_P010 : VA_FOURCC_NV12;
     d->width = (uint32_t)w; d->height = (uint32_t)h;
     d->num_objects = 1;
-    d->objects[0].fd = b->fd; d->objects[0].size = (uint32_t)b->size; d->objects[0].drm_format_modifier = 0;
+    d->objects[0].fd = b->fd; d->objects[0].size = (uint32_t)b->stated; d->objects[0].drm_format_modifier = 0;
     if (composed) {
         d->num_layers = 1;
         d->layers[0].drm_format = ten ? DRM_P010 : DRM_NV12;
@@ -271,7 +319,7 @@ static void fill_extbuf(VASurfaceAttribExternalBuffers *e, uintptr_t *fds, const
     memset(e, 0, sizeof *e);
     e->pixel_format = ten ? VA_FOURCC_P010 : VA_FOURCC_NV12;
     e->width = (uint32_t)w; e->height = (uint32_t)h;
-    e->data_size = (uint32_t)b[0].size;
+    e->data_size = (uint32_t)b[0].stated;
     e->num_planes = 2;
     e->pitches[0] = e->pitches[1] = b[0].pitch;
     e->offsets[0] = 0; e->offsets[1] = b[0].pitch * b[0].rows;
@@ -285,31 +333,68 @@ static VAStatus import_extbuf(VADisplay dpy, VASurfaceAttribExternalBuffers *e, 
     return vaCreateSurfaces(dpy, ten ? VA_RT_FORMAT_YUV420_10 : VA_RT_FORMAT_YUV420, (unsigned)w, (unsigned)h, sid, n, a, 2);
 }
 
+static VAProfile clip_profile(const Clip *c) {
+    return c->fourcc == FOURCC('V','P','8','0') ? VAProfileVP8Version0_3 : c->ten ? VAProfileVP9Profile2 : VAProfileVP9Profile0;
+}
+
+static int ctx_open(VADisplay dpy, VAProfile prof, int w, int h, VASurfaceID *sid, int n, VAConfigID *cfg, VAContextID *ctx) {
+    VAStatus st = vaCreateConfig(dpy, prof, VAEntrypointVLD, NULL, 0, cfg);
+    if (st != VA_STATUS_SUCCESS) { printf("  vaCreateConfig(profile %d): %s\n", (int)prof, vaErrorStr(st)); return -1; }
+    st = vaCreateContext(dpy, *cfg, w, h, VA_PROGRESSIVE, sid, n, ctx);
+    if (st != VA_STATUS_SUCCESS) { printf("  vaCreateContext: %s\n", vaErrorStr(st)); vaDestroyConfig(dpy, *cfg); return -1; }
+    return 0;
+}
+
+static void ctx_close(VADisplay dpy, VAConfigID cfg, VAContextID ctx) { vaDestroyContext(dpy, ctx); vaDestroyConfig(dpy, cfg); }
+
+/* One picture of the clip into a surface, up to and including vaEndPicture; no sync.  Returns the first status that
+   is not success. */
+static VAStatus decode_one(VADisplay dpy, VAContextID ctx, const Clip *c, int i, VASurfaceID sid) {
+    VABufferID buf = VA_INVALID_ID;
+    VAStatus st = vaBeginPicture(dpy, ctx, sid);
+    if (st == VA_STATUS_SUCCESS) st = vaCreateBuffer(dpy, ctx, VASliceDataBufferType, c->size[i], 1, c->data[i], &buf);
+    if (st == VA_STATUS_SUCCESS) st = vaRenderPicture(dpy, ctx, &buf, 1);
+    if (st == VA_STATUS_SUCCESS) st = vaEndPicture(dpy, ctx);
+    if (buf != VA_INVALID_ID) vaDestroyBuffer(dpy, buf);
+    return st;
+}
+
+/* Wait until the picture is in the surface WITHOUT vaSyncSurface, as a client does that only composites its buffer
+   when the picture is due: vaQuerySurfaceStatus, up to three seconds. */
+static bool wait_ready(VADisplay dpy, VASurfaceID sid) {
+    for (int i = 0; i < 1500; i++) {
+        VASurfaceStatus stt = VASurfaceRendering;
+        if (vaQuerySurfaceStatus(dpy, sid, &stt) == VA_STATUS_SUCCESS && stt == VASurfaceReady) return true;
+        struct timespec ts = { 0, 2000000 }; nanosleep(&ts, NULL);
+    }
+    return false;
+}
+
 /* Decode the clip's pictures, picture i into surface i, in a context of its own. */
 static int decode_clip(VADisplay dpy, const Clip *c, VASurfaceID *sid) {
-    VAProfile prof = c->fourcc == FOURCC('V','P','8','0') ? VAProfileVP8Version0_3 : c->ten ? VAProfileVP9Profile2 : VAProfileVP9Profile0;
     VAConfigID cfg; VAContextID ctx;
-    VAStatus st = vaCreateConfig(dpy, prof, VAEntrypointVLD, NULL, 0, &cfg);
-    if (st != VA_STATUS_SUCCESS) { printf("  vaCreateConfig(%s): %s\n", c->path, vaErrorStr(st)); return -1; }
-    st = vaCreateContext(dpy, cfg, c->w, c->h, VA_PROGRESSIVE, sid, c->n, &ctx);
-    if (st != VA_STATUS_SUCCESS) { printf("  vaCreateContext(%s): %s\n", c->path, vaErrorStr(st)); vaDestroyConfig(dpy, cfg); return -1; }
+    if (ctx_open(dpy, clip_profile(c), c->w, c->h, sid, c->n, &cfg, &ctx)) return -1;
     int rc = 0;
     for (int i = 0; i < c->n && rc == 0; i++) {
-        VABufferID buf = VA_INVALID_ID;
-        if ((st = vaBeginPicture(dpy, ctx, sid[i])) != VA_STATUS_SUCCESS ||
-            (st = vaCreateBuffer(dpy, ctx, VASliceDataBufferType, c->size[i], 1, c->data[i], &buf)) != VA_STATUS_SUCCESS ||
-            (st = vaRenderPicture(dpy, ctx, &buf, 1)) != VA_STATUS_SUCCESS ||
-            (st = vaEndPicture(dpy, ctx)) != VA_STATUS_SUCCESS) {
-            printf("  decode of %s frame %d: %s\n", c->path, i, vaErrorStr(st)); rc = -1;
-        }
-        if (buf != VA_INVALID_ID) vaDestroyBuffer(dpy, buf);
-        if (rc == 0 && (st = vaSyncSurface(dpy, sid[i])) != VA_STATUS_SUCCESS) {
-            printf("  vaSyncSurface(%s frame %d): %s\n", c->path, i, vaErrorStr(st)); rc = -1;
-        }
+        VAStatus st = decode_one(dpy, ctx, c, i, sid[i]);
+        if (st != VA_STATUS_SUCCESS) { printf("  decode of %s frame %d: %s\n", c->path, i, vaErrorStr(st)); rc = -1; }
+        else if ((st = vaSyncSurface(dpy, sid[i])) != VA_STATUS_SUCCESS) { printf("  vaSyncSurface(%s frame %d): %s\n", c->path, i, vaErrorStr(st)); rc = -1; }
     }
-    vaDestroyContext(dpy, ctx);
-    vaDestroyConfig(dpy, cfg);
+    ctx_close(dpy, cfg, ctx);
     return rc;
+}
+
+/* Does this surface export this buffer, with this layout?  Uses the driver's own reference to the buffer. */
+static bool exports_buf(VADisplay dpy, VASurfaceID sid, const Buf *b) {
+    VADRMPRIMESurfaceDescriptor e; struct stat st;
+    memset(&e, 0, sizeof e);
+    if (vaExportSurfaceHandle(dpy, sid, VA_SURFACE_ATTRIB_MEM_TYPE_DRM_PRIME_2,
+                              VA_EXPORT_SURFACE_READ_ONLY | VA_EXPORT_SURFACE_SEPARATE_LAYERS, &e) != VA_STATUS_SUCCESS) return false;
+    bool same = e.num_objects == 1 && fstat(e.objects[0].fd, &st) == 0 && st.st_ino == b->ino &&
+                e.num_layers == 2 && e.layers[0].pitch[0] == b->pitch && e.layers[0].offset[0] == 0 &&
+                e.layers[1].pitch[0] == b->pitch && e.layers[1].offset[0] == b->pitch * b->rows;
+    for (unsigned k = 0; k < e.num_objects; k++) close(e.objects[k].fd);
+    return same;
 }
 
 /* The picture of an ordinary surface, read through an export of it. */
@@ -343,6 +428,7 @@ static int reference(VADisplay dpy, Clip *c) {
     if (st != VA_STATUS_SUCCESS) { printf("  vaCreateSurfaces: %s\n", vaErrorStr(st)); return -1; }
     int rc = decode_clip(dpy, c, sid);
     for (int i = 0; i < c->n && rc == 0; i++) rc = hash_exported(dpy, sid[i], c->w, c->h, c->ten, &c->ref[i]);
+    for (int i = 0; i < c->n && rc == 0; i++) rc = hash_exported(dpy, sid[i], c->w, (c->h / 2) & ~1, c->ten, &c->top[i]);
     vaDestroySurfaces(dpy, sid, c->n);
     if (rc == 0) for (int i = 1; i < c->n; i++) if (c->ref[i] != c->ref[0]) return 0;
     if (rc == 0) { printf("  every picture of %s hashes the same: the clip does not move, or nothing was decoded\n", c->path); rc = -1; }
@@ -439,18 +525,34 @@ static void run_pair(VADisplay dpy, Clip *a, Clip *b) {
        of their own and must not remember the client's fd numbers.  (The client keeps another descriptor, for its
        mapping's cache synchronisation.) */
     for (int i = 0; i < n; i++) { int keep = dup(buf[i].fd); close(buf[i].fd); buf[i].fd = keep; }
-    if (decode_clip(dpy, b, sid)) FAIL("decode of the second clip into the re-imported surfaces failed");
+    {   /* ...which an export shows: it can only hand out the buffer through a descriptor the driver holds itself */
+        int own = 0;
+        for (int i = 0; i < n; i++) own += exports_buf(dpy, sid[i], &buf[i]);
+        if (own == n) OK("with the client's descriptors closed, every surface still exports its buffer: the driver holds its own");
+        else FAIL("with the client's descriptors closed, %d of %d surfaces no longer export their buffer", n - own, n);
+    }
+    uint64_t after[MAX_PICS];
+    bool decoded2 = decode_clip(dpy, b, sid) == 0;
+    if (!decoded2) FAIL("decode of the second clip into the re-imported surfaces failed");
     else {
-        int good = 0, stale = 0;
+        int good = 0, stale = 0, pad = 0;
         for (int i = 0; i < n; i++) {
-            uint64_t x = buf_hash(&buf[i], w, h, ten);
-            good += x == b->ref[i]; stale += x == a->ref[i];
+            after[i] = buf_hash(&buf[i], w, h, ten);
+            good += after[i] == b->ref[i]; stale += after[i] == a->ref[i];
+            pad += buf_padding_intact(&buf[i], w, h, ten);
         }
         if (good == n) OK("all %d client buffers now hold the second clip", n);
         else FAIL("%d of %d client buffers hold the second clip; %d still hold the FIRST clip's picture (the stale-picture bug)", good, n, stale);
+        if (pad == n) OK("the padding is untouched after the second decoder too");
+        else FAIL("%d of %d client buffers were written outside the picture area by the second decoder", n - pad, n);
     }
     vaDestroySurfaces(dpy, sid, n);
-    OK("surfaces destroyed; the client's mappings are still its own");
+    if (decoded2) {
+        int kept = 0;
+        for (int i = 0; i < n; i++) kept += buf_hash(&buf[i], w, h, ten) == after[i] && buf_padding_intact(&buf[i], w, h, ten);
+        if (kept == n) OK("surfaces destroyed: the client's buffers are still mapped and hold what they held");
+        else FAIL("after vaDestroySurfaces %d of %d client buffers changed", n - kept, n);
+    }
 out:
     for (int i = 0; i < made; i++) buf_free(&buf[i]);
 }
@@ -473,6 +575,7 @@ static int pool_frame(VADisplay dpy, int w, int h, bool ten, VASurfaceID *sid, B
     for (unsigned k = 1; k < d.num_objects; k++) close(d.objects[k].fd);
     off_t end = lseek(p->fd, 0, SEEK_END);
     p->size = end > 0 ? (size_t)end : d.objects[0].size;
+    p->stated = p->size;
     p->pitch = d.layers[0].pitch[0];
     p->rows = p->pitch ? d.layers[1].offset[0] / p->pitch : 0;
     if (fstat(p->fd, &sb) == 0) p->ino = sb.st_ino;
@@ -497,6 +600,9 @@ static void run_pool(VADisplay dpy, Clip *a, Clip *b) {
     memset(&extra, 0, sizeof extra); extra.fd = -1;
     for (; got < n; got++) if (pool_frame(dpy, w, h, ten, &sid[got], &pool[got])) break;
     if (got < n) { FAIL("could not allocate, export and map surface %d of %d", got + 1, n); if (got) vaDestroySurfaces(dpy, sid, got); goto out; }
+    /* the driver's own layout: the re-import below has to find the chroma plane at pitch x rows, not pitch x height */
+    if (pool[0].rows > (uint32_t)h) printf("  the driver lays a %dx%d surface out with pitch %u and %u rows before the chroma plane\n", w, h, pool[0].pitch, pool[0].rows);
+    else note_not_run("a size whose driver layout has more rows than the picture, such as 1920x1080 (this clip's has not)");
     if (decode_clip(dpy, a, sid)) { FAIL("decode of the first clip failed"); vaDestroySurfaces(dpy, sid, n); goto out; }
     for (int i = 0; i < n; i++) good += buf_hash(&pool[i], w, h, ten) == a->ref[i];
     if (good == n) OK("the %d exported buffers show the first clip", n);
@@ -535,8 +641,224 @@ out:
     buf_free(&extra);
 }
 
-static void expect_refusal(const char *what, VAStatus st, VADisplay dpy, VASurfaceID *sid, unsigned n) {
-    if (st == VA_STATUS_SUCCESS) { FAIL("%s: accepted", what); vaDestroySurfaces(dpy, sid, (int)n); }
+/* A client buffer whose descriptor states LESS than the buffer has.  What lies beyond the stated size is still this
+   test's memory, so a driver that writes past the stated end changes bytes the test can see instead of faulting
+   somewhere in its own mapping. */
+static int buf_make_stated(Buf *b, uint32_t pitch, uint32_t rows, uint32_t real_rows, uint32_t uv_rows_stated) {
+    if (buf_make(b, pitch, real_rows)) return -1;
+    b->rows = rows;
+    b->stated = (size_t)pitch * rows + (size_t)pitch * uv_rows_stated;
+    return 0;
+}
+
+static bool buf_untouched(const Buf *b) {
+    bool same = true;
+    cpu_access(b->fd, true, false);
+    for (size_t i = 0; i < b->size && same; i++) same = b->map[i] == SENTINEL;
+    cpu_access(b->fd, false, false);
+    return same;
+}
+
+/* width and height the surface gives for itself in an export */
+static bool export_size(VADisplay dpy, VASurfaceID sid, uint32_t *w, uint32_t *h) {
+    VADRMPRIMESurfaceDescriptor e;
+    memset(&e, 0, sizeof e);
+    if (vaExportSurfaceHandle(dpy, sid, VA_SURFACE_ATTRIB_MEM_TYPE_DRM_PRIME_2,
+                              VA_EXPORT_SURFACE_READ_ONLY | VA_EXPORT_SURFACE_SEPARATE_LAYERS, &e) != VA_STATUS_SUCCESS) return false;
+    for (unsigned k = 0; k < e.num_objects; k++) close(e.objects[k].fd);
+    *w = e.width; *h = e.height;
+    return true;
+}
+
+/* The two guards between a client's description and a write outside its buffer.  Neither is on Chromium's path (its
+   pooled frames are full-size and of the stream's depth); they are what makes the rest of the import safe.
+     crop    the buffer has room for a picture half as high as the clip's (its chroma plane is short), the decoder
+             delivers the whole picture: only what fits may be written
+     depth   the buffer is of the other bit depth than the stream: nothing may be written, vaEndPicture must refuse
+             the picture when the client's own parameters name the depth, vaSyncSurface must report an error when
+             they do not, and the surface must go on describing itself as it was created */
+static void run_guards(VADisplay dpy, const Clip *a) {
+    int w = a->w, h = a->h, sh = (h / 2) & ~1; bool ten = a->ten;
+    uint32_t rows = (uint32_t)((h + 15) & ~15) + 16;
+    VASurfaceID sid; VAConfigID cfg; VAContextID ctx; VAStatus st;
+    VADRMPRIMESurfaceDescriptor d; Buf b;
+
+    printf("== crop: a %dx%d surface whose buffer states %d chroma rows, and the %dx%d pictures of %s\n", w, sh, sh / 2, w, h, a->path);
+    uint32_t pitch = (uint32_t)(((w + 63) & ~63) + 64) * (ten ? 2u : 1u);
+    if (buf_make_stated(&b, pitch, rows, rows, (uint32_t)sh / 2)) { FAIL("could not allocate the client buffer"); return; }
+    fill_prime2(&d, &b, w, sh, ten, true);
+    if ((st = import_prime2(dpy, &d, w, sh, ten, &sid, 1)) != VA_STATUS_SUCCESS) FAIL("import: %s", vaErrorStr(st));
+    else {
+        if (ctx_open(dpy, clip_profile(a), w, h, &sid, 1, &cfg, &ctx)) FAIL("no decoder");
+        else {
+            st = decode_one(dpy, ctx, a, 0, sid);
+            if (st == VA_STATUS_SUCCESS) st = vaSyncSurface(dpy, sid);
+            ctx_close(dpy, cfg, ctx);
+            if (st != VA_STATUS_SUCCESS) FAIL("decode into the short buffer: %s", vaErrorStr(st));
+            else {
+                if (buf_hash(&b, w, sh, ten) == a->top[0]) OK("the top %d rows of the picture are in the buffer", sh);
+                else FAIL("the buffer does not hold the top %d rows of the picture", sh);
+                if (buf_padding_intact(&b, w, sh, ten)) OK("nothing was written below row %d or past the %zu bytes the descriptor states", sh, b.stated);
+                else FAIL("the driver wrote more rows than the buffer was said to have (past byte %zu, or below luma row %d)", b.stated, sh);
+            }
+        }
+        vaDestroySurfaces(dpy, &sid, 1);
+    }
+    buf_free(&b);
+
+    bool sten = !ten;                                     /* the surface: the other depth than the stream */
+    uint32_t spitch = (uint32_t)(((w + 63) & ~63) + 64) * (sten ? 2u : 1u);
+    printf("== depth: a %dx%d %s surface and the %s pictures of %s\n", w, sh, sten ? "P010" : "NV12", ten ? "10-bit" : "8-bit", a->path);
+    /* real size: three times the layout's luma plane, room for a picture of either depth written at either pitch */
+    if (buf_make_stated(&b, spitch, rows, rows * 2, rows / 2)) { FAIL("could not allocate the client buffer"); return; }
+    fill_prime2(&d, &b, w, sh, sten, true);
+    if ((st = import_prime2(dpy, &d, w, sh, sten, &sid, 1)) != VA_STATUS_SUCCESS) { FAIL("import: %s", vaErrorStr(st)); buf_free(&b); return; }
+    for (int lying = 0; lying < 2; lying++) {
+        /* honest: the context has the stream's profile, so the client's own parameters name the depth.
+           lying:  the context is opened with the profile of the surface's depth and fed the same stream: the driver
+                   learns the depth only from the decoded picture. */
+        VAProfile prof = clip_profile(a);
+        if (lying) {
+            if (a->fourcc != FOURCC('V','P','9','0')) { note_not_run("the depth guard of the copy (needs a VP9 first clip)"); break; }
+            prof = ten ? VAProfileVP9Profile0 : VAProfileVP9Profile2;
+        }
+        if (ctx_open(dpy, prof, w, h, &sid, 1, &cfg, &ctx)) {
+            if (lying) note_not_run("the depth guard of the copy (the driver gives no decoder for the other VP9 profile)");
+            else FAIL("no decoder for profile %d", (int)prof);
+            continue;
+        }
+        st = decode_one(dpy, ctx, a, 0, sid);
+        VAStatus sy = vaSyncSurface(dpy, sid);
+        ctx_close(dpy, cfg, ctx);
+        if (!lying) {
+            if (st == E_FORMAT_) OK("announced depth: vaEndPicture refuses the picture (%s)", vaErrorStr(st));
+            else FAIL("announced depth: vaEndPicture returned \"%s\" for a picture of the other depth, expected \"%s\"", vaErrorStr(st), vaErrorStr(E_FORMAT_));
+        } else if (st != VA_STATUS_SUCCESS) FAIL("unannounced depth: the picture was not accepted for decoding (%s), the copy's guard was not reached", vaErrorStr(st));
+        if (sy != VA_STATUS_SUCCESS) OK("%s depth: vaSyncSurface reports an error (%s)", lying ? "unannounced" : "announced", vaErrorStr(sy));
+        else FAIL("%s depth: vaSyncSurface says success for a picture that cannot be in the buffer", lying ? "unannounced" : "announced");
+        if (buf_untouched(&b)) OK("%s depth: not one byte of the client's buffer was written", lying ? "unannounced" : "announced");
+        else FAIL("%s depth: the driver wrote a picture of the other depth into the client's buffer", lying ? "unannounced" : "announced");
+        uint32_t ew = 0, eh = 0;
+        if (export_size(dpy, sid, &ew, &eh) && ew == (uint32_t)w && eh == (uint32_t)sh && exports_buf(dpy, sid, &b))
+            OK("%s depth: the surface still describes itself as %dx%d with the client's layout", lying ? "unannounced" : "announced", w, sh);
+        else FAIL("%s depth: the surface now describes itself as %ux%u (created %dx%d), or with another layout", lying ? "unannounced" : "announced", ew, eh, w, sh);
+    }
+    vaDestroySurfaces(dpy, &sid, 1);
+    buf_free(&b);
+}
+
+/* Things a client does with imported surfaces besides decoding into them and syncing:
+     no sync     export a surface twice after two decodes (what turns the driver's zero-copy on for the decoder), then
+                 decode into another imported surface and read its buffer without vaSyncSurface: the picture must
+                 have been copied into the client's buffer, not kept in the decoder's
+     pending     destroy the decoder and the surfaces while pictures are still being decoded
+     id reuse    keep a surface with a finished picture past its decoder, create the next decoder (which gets the same
+                 context id back from this driver), and use the old surface */
+static void run_lifetime(VADisplay dpy, const Clip *a) {
+    int w = a->w, h = a->h; bool ten = a->ten;
+    uint32_t pitch = (uint32_t)(((w + 63) & ~63) + 64) * (ten ? 2u : 1u), rows = (uint32_t)((h + 15) & ~15) + 16;
+    Buf b[3]; VASurfaceID sid[3]; VAConfigID cfg; VAContextID ctx; VAStatus st = VA_STATUS_SUCCESS;
+    VASurfaceAttribExternalBuffers e; uintptr_t fd1;
+    int made = 0, ns = 0;
+    if (a->n < 3) { note_not_run("the no-sync, pending and id-reuse stages (the clip has fewer than three frames)"); return; }
+    for (; made < 3; made++) if (buf_make(&b[made], pitch, rows)) break;
+    if (made < 3) { FAIL("could not allocate the client buffers"); goto out; }
+#define IMPORT3(count) do { for (ns = 0; ns < (count); ns++) { fill_extbuf(&e, &fd1, &b[ns], 1, w, h, ten); \
+        if ((st = import_extbuf(dpy, &e, w, h, ten, &sid[ns], 1)) != VA_STATUS_SUCCESS) break; } } while (0)
+
+    printf("== no sync: imported surfaces, one exported again after a second decode, the next read without vaSyncSurface\n");
+    IMPORT3(3);
+    if (ns < 3) FAIL("import: %s", vaErrorStr(st));
+    else if (ctx_open(dpy, clip_profile(a), w, h, sid, 3, &cfg, &ctx)) FAIL("no decoder");
+    else {
+        bool ok = true;
+        for (int i = 0; i < 2 && ok; i++) {               /* pictures 0 and 1 both into surface 0, each synced and exported */
+            st = decode_one(dpy, ctx, a, i, sid[0]);
+            if (st == VA_STATUS_SUCCESS) st = vaSyncSurface(dpy, sid[0]);
+            ok = st == VA_STATUS_SUCCESS && exports_buf(dpy, sid[0], &b[0]);
+        }
+        if (!ok) FAIL("decode, sync and export of surface 0 failed (%s)", vaErrorStr(st));
+        else if (buf_hash(&b[0], w, h, ten) != a->ref[1]) FAIL("surface 0's buffer does not hold the second picture decoded into it");
+        else if ((st = decode_one(dpy, ctx, a, 2, sid[1])) != VA_STATUS_SUCCESS) FAIL("decode of the third picture: %s", vaErrorStr(st));
+        else if (!wait_ready(dpy, sid[1])) FAIL("the third picture was not ready after three seconds");
+        else {
+            if (buf_hash(&b[1], w, h, ten) == a->ref[2]) OK("without a sync, the picture is in the client's buffer as soon as the surface is ready");
+            else FAIL("the surface is ready but the client's buffer does not hold the picture (kept in the decoder's buffer instead of copied?)");
+            if (exports_buf(dpy, sid[1], &b[1])) OK("and the surface exports the client's buffer, not the decoder's");
+            else FAIL("the surface exports another buffer than the client's after the decode");
+        }
+        ctx_close(dpy, cfg, ctx);
+    }
+    if (ns) for (int i = 0; i < ns; i++) vaDestroySurfaces(dpy, &sid[i], 1);
+
+    printf("== pending: decoder and surfaces destroyed while pictures are still being decoded, three times\n");
+    int f0 = nfds(); bool pend_ok = true;
+    for (int round = 0; round < 3 && pend_ok; round++) {
+        IMPORT3(2);
+        if (ns < 2 || ctx_open(dpy, clip_profile(a), w, h, sid, 2, &cfg, &ctx)) { FAIL("round %d: could not set up (%s)", round + 1, vaErrorStr(st)); pend_ok = false; }
+        else {
+            for (int i = 0; i < 2; i++) if ((st = decode_one(dpy, ctx, a, i, sid[i])) != VA_STATUS_SUCCESS) { FAIL("round %d: decode: %s", round + 1, vaErrorStr(st)); pend_ok = false; }
+            ctx_close(dpy, cfg, ctx);                     /* no vaSyncSurface: the pictures may be anywhere */
+        }
+        for (int i = 0; i < ns; i++) vaDestroySurfaces(dpy, &sid[i], 1);
+    }
+    if (pend_ok) {
+        int f1 = nfds();
+        (void)buf_hash(&b[0], w, h, ten); (void)buf_hash(&b[1], w, h, ten);     /* the client's mappings are still there to read */
+        if (f0 < 0 || f1 == f0) OK("torn down three times with pictures pending; %d descriptors open before and after", f1);
+        else FAIL("%d descriptors open before the three teardowns, %d after", f0, f1);
+    }
+
+    printf("== id reuse: a finished surface kept past its decoder, the next decoder created, the old surface used\n");
+    IMPORT3(2);
+    if (ns < 2) FAIL("import: %s", vaErrorStr(st));
+    else {
+        VAContextID old = VA_INVALID_ID;
+        bool ok = ctx_open(dpy, clip_profile(a), w, h, &sid[0], 1, &cfg, &ctx) == 0;
+        if (ok) {
+            st = decode_one(dpy, ctx, a, 0, sid[0]);
+            if (st == VA_STATUS_SUCCESS) st = vaSyncSurface(dpy, sid[0]);
+            old = ctx;
+            ctx_close(dpy, cfg, ctx);
+            ok = st == VA_STATUS_SUCCESS;
+        }
+        if (!ok) FAIL("could not decode into the first surface (%s)", vaErrorStr(st));
+        else if (ctx_open(dpy, clip_profile(a), w, h, &sid[1], 1, &cfg, &ctx)) FAIL("no second decoder");
+        else {
+            if (ctx != old) note_not_run("context id reuse (the second decoder got another id than the first)");
+            struct timespec t0, t1;
+            clock_gettime(CLOCK_MONOTONIC, &t0);
+            st = vaSyncSurface(dpy, sid[0]);
+            clock_gettime(CLOCK_MONOTONIC, &t1);
+            long ms = (long)(t1.tv_sec - t0.tv_sec) * 1000 + (t1.tv_nsec - t0.tv_nsec) / 1000000;
+            if (st == VA_STATUS_SUCCESS && ms < 500 && exports_buf(dpy, sid[0], &b[0]))
+                OK("the old surface syncs at once (%ld ms) and exports its buffer while the new decoder exists", ms);
+            else FAIL("the old surface: vaSyncSurface \"%s\" after %ld ms, or it no longer exports its buffer", vaErrorStr(st), ms);
+            st = decode_one(dpy, ctx, a, 0, sid[1]);
+            if (st == VA_STATUS_SUCCESS) st = vaSyncSurface(dpy, sid[1]);
+            if (st == VA_STATUS_SUCCESS && buf_hash(&b[1], w, h, ten) == a->ref[0] && buf_hash(&b[0], w, h, ten) == a->ref[0])
+                OK("the new decoder's picture is in its buffer and the old surface's buffer is unchanged");
+            else FAIL("the new decoder's picture is not in its buffer, or the old surface's buffer changed (%s)", vaErrorStr(st));
+            ctx_close(dpy, cfg, ctx);
+        }
+    }
+    for (int i = 0; i < ns; i++) vaDestroySurfaces(dpy, &sid[i], 1);
+#undef IMPORT3
+out:
+    for (int i = 0; i < made; i++) buf_free(&b[i]);
+}
+
+#define E_PARAM  VA_STATUS_ERROR_INVALID_PARAMETER
+#define E_MEM    VA_STATUS_ERROR_UNSUPPORTED_MEMORY_TYPE
+#define E_FORMAT VA_STATUS_ERROR_UNSUPPORTED_RT_FORMAT
+static VASurfaceID rsid[2];              /* where the refusal cases put their surfaces */
+static VADisplay   rdpy;
+
+/* The request must be refused, and with this status: a refusal for another reason than the one meant is a different
+   check failing. */
+static void expect_refusal(const char *what, VAStatus st, VAStatus want, unsigned n) {
+    if (st == VA_STATUS_SUCCESS) { FAIL("%s: accepted", what); vaDestroySurfaces(rdpy, rsid, (int)n); }
+    else if (st != want) FAIL("%s: refused with \"%s\", expected \"%s\"", what, vaErrorStr(st), vaErrorStr(want));
     else OK("%s: refused (%s)", what, vaErrorStr(st));
 }
 
@@ -547,7 +869,8 @@ static void run_rejects(VADisplay dpy) {
     Buf g, g2, small;
     if (buf_make(&g, pitch, rows) || buf_make(&g2, pitch, rows) || buf_make(&small, 64, 32)) { FAIL("could not allocate the test buffers"); return; }
     VADRMPRIMESurfaceDescriptor d; VASurfaceAttribExternalBuffers e; uintptr_t fds[2];
-    VASurfaceID sid[2]; VASurfaceAttrib a[2]; VAStatus st;
+    VASurfaceID *sid = rsid; VASurfaceAttrib a[2]; VAStatus st;
+    rdpy = dpy;
 
     /* the good description first: everything below is this with one thing wrong */
     fill_prime2(&d, &g, w, h, false, true);
@@ -559,76 +882,81 @@ static void run_rejects(VADisplay dpy) {
     st = import_extbuf(dpy, &e, w, h, false, sid, 1);
     if (st != VA_STATUS_SUCCESS) FAIL("a correct DRM_PRIME import was refused: %s", vaErrorStr(st));
     else { OK("a correct DRM_PRIME import is accepted"); vaDestroySurfaces(dpy, sid, 1); }
+    /* From here on every request is refused or undone: the count of open descriptors must be the same at the end.
+       Counted after the two imports above and one driver-allocated surface, by which time the driver and MPP have
+       opened whatever they open once (the heap device, for one). */
+    if (vaCreateSurfaces(dpy, VA_RT_FORMAT_YUV420, w, h, sid, 1, NULL, 0) == VA_STATUS_SUCCESS) vaDestroySurfaces(dpy, sid, 1);
+    int fds_before = nfds();
 
     fill_prime2(&d, &g, w, h, false, true); d.fourcc = VA_FOURCC('Y','V','1','2');
-    expect_refusal("fourcc YV12", import_prime2(dpy, &d, w, h, false, sid, 1), dpy, sid, 1);
+    expect_refusal("fourcc YV12", import_prime2(dpy, &d, w, h, false, sid, 1), E_FORMAT, 1);
     fill_prime2(&d, &g, w, h, false, true); d.layers[0].drm_format = FOURCC('X','R','2','4');
-    expect_refusal("NV12 with an XR24 layer", import_prime2(dpy, &d, w, h, false, sid, 1), dpy, sid, 1);
+    expect_refusal("NV12 with an XR24 layer", import_prime2(dpy, &d, w, h, false, sid, 1), E_FORMAT, 1);
     fill_prime2(&d, &g, w, h, false, true); d.objects[0].drm_format_modifier = 0x0800000000000001ULL;
-    expect_refusal("a non-linear format modifier", import_prime2(dpy, &d, w, h, false, sid, 1), dpy, sid, 1);
+    expect_refusal("a non-linear format modifier", import_prime2(dpy, &d, w, h, false, sid, 1), E_MEM, 1);
     fill_prime2(&d, &g, w, h, false, false); d.num_objects = 2; d.objects[1] = d.objects[0]; d.objects[1].fd = g2.fd; d.layers[1].object_index[0] = 1;
-    expect_refusal("planes in two objects", import_prime2(dpy, &d, w, h, false, sid, 1), dpy, sid, 1);
+    expect_refusal("planes in two objects", import_prime2(dpy, &d, w, h, false, sid, 1), E_PARAM, 1);
     fill_prime2(&d, &g, w, h, false, true); d.num_layers = 3; d.layers[0].num_planes = 1; d.layers[1] = d.layers[0]; d.layers[2] = d.layers[0];
-    expect_refusal("three layers", import_prime2(dpy, &d, w, h, false, sid, 1), dpy, sid, 1);
+    expect_refusal("three layers", import_prime2(dpy, &d, w, h, false, sid, 1), E_PARAM, 1);
     fill_prime2(&d, &g, w, h, false, true); d.layers[0].pitch[0] = d.layers[0].pitch[1] = (uint32_t)w - 64;
-    expect_refusal("a pitch narrower than the picture", import_prime2(dpy, &d, w, h, false, sid, 1), dpy, sid, 1);
+    expect_refusal("a pitch narrower than the picture", import_prime2(dpy, &d, w, h, false, sid, 1), E_PARAM, 1);
     fill_prime2(&d, &g, w, h, false, true); d.layers[0].pitch[1] = pitch / 2;
-    expect_refusal("two different pitches", import_prime2(dpy, &d, w, h, false, sid, 1), dpy, sid, 1);
+    expect_refusal("two different pitches", import_prime2(dpy, &d, w, h, false, sid, 1), E_PARAM, 1);
     fill_prime2(&d, &g, w, h, false, true); d.layers[0].offset[1] += 100;
-    expect_refusal("a chroma offset that is not whole rows", import_prime2(dpy, &d, w, h, false, sid, 1), dpy, sid, 1);
+    expect_refusal("a chroma offset that is not whole rows", import_prime2(dpy, &d, w, h, false, sid, 1), E_PARAM, 1);
     fill_prime2(&d, &g, w, h, false, true); d.layers[0].offset[1] = pitch * (uint32_t)(h - 16);
-    expect_refusal("chroma starting inside the luma rows", import_prime2(dpy, &d, w, h, false, sid, 1), dpy, sid, 1);
+    expect_refusal("chroma starting inside the luma rows", import_prime2(dpy, &d, w, h, false, sid, 1), E_PARAM, 1);
     fill_prime2(&d, &g, w, h, false, true); d.layers[0].offset[0] = 64;
-    expect_refusal("luma not at offset 0", import_prime2(dpy, &d, w, h, false, sid, 1), dpy, sid, 1);
+    expect_refusal("luma not at offset 0", import_prime2(dpy, &d, w, h, false, sid, 1), E_PARAM, 1);
     fill_prime2(&d, &g, w, h, false, true); d.objects[0].size = pitch * rows;
-    expect_refusal("a stated size too small for the picture", import_prime2(dpy, &d, w, h, false, sid, 1), dpy, sid, 1);
+    expect_refusal("a stated size too small for the picture", import_prime2(dpy, &d, w, h, false, sid, 1), E_PARAM, 1);
     fill_prime2(&d, &g, w, h, false, true); d.objects[0].fd = small.fd; d.objects[0].size = 0;
-    expect_refusal("a buffer too small for the picture (size not stated)", import_prime2(dpy, &d, w, h, false, sid, 1), dpy, sid, 1);
+    expect_refusal("a buffer too small for the picture (size not stated)", import_prime2(dpy, &d, w, h, false, sid, 1), E_PARAM, 1);
     fill_prime2(&d, &g, w, h, false, true); d.objects[0].fd = small.fd;
-    expect_refusal("a buffer smaller than its description says", import_prime2(dpy, &d, w, h, false, sid, 1), dpy, sid, 1);
+    expect_refusal("a buffer smaller than its description says", import_prime2(dpy, &d, w, h, false, sid, 1), E_PARAM, 1);
     fill_prime2(&d, &g, w, h, false, true);
-    expect_refusal("two surfaces from one DRM_PRIME_2 descriptor", import_prime2(dpy, &d, w, h, false, sid, 2), dpy, sid, 2);
+    expect_refusal("two surfaces from one DRM_PRIME_2 descriptor", import_prime2(dpy, &d, w, h, false, sid, 2), E_PARAM, 2);
     fill_prime2(&d, &g, w, h, false, true); d.objects[0].fd = -1;
-    expect_refusal("fd -1", import_prime2(dpy, &d, w, h, false, sid, 1), dpy, sid, 1);
+    expect_refusal("fd -1", import_prime2(dpy, &d, w, h, false, sid, 1), E_PARAM, 1);
 
     int notbuf = memfd_create("va-import-not-a-dmabuf", MFD_CLOEXEC);
     if (notbuf >= 0 && ftruncate(notbuf, (off_t)g.size) == 0) {
         fill_prime2(&d, &g, w, h, false, true); d.objects[0].fd = notbuf;
-        expect_refusal("a fd that is not a dma-buf (memfd)", import_prime2(dpy, &d, w, h, false, sid, 1), dpy, sid, 1);
-    } else printf("  note: no memfd, the not-a-dma-buf case was not run\n");
+        expect_refusal("a fd that is not a dma-buf (memfd)", import_prime2(dpy, &d, w, h, false, sid, 1), E_MEM, 1);
+    } else note_not_run("the not-a-dma-buf refusal (no memfd)");
     if (notbuf >= 0) close(notbuf);
 
     int ro = heap_alloc(g.size, O_RDONLY | O_CLOEXEC);
     if (ro >= 0) {
         fill_prime2(&d, &g, w, h, false, true); d.objects[0].fd = ro;
-        expect_refusal("a read-only dma-buf", import_prime2(dpy, &d, w, h, false, sid, 1), dpy, sid, 1);
+        expect_refusal("a read-only dma-buf", import_prime2(dpy, &d, w, h, false, sid, 1), E_MEM, 1);
         close(ro);
-    } else printf("  note: the heap gave no read-only fd (%s), that case was not run\n", strerror(errno));
+    } else note_not_run("the read-only dma-buf refusal (this heap gives no read-only descriptor)");
 
     attr_mem(a, VA_SURFACE_ATTRIB_MEM_TYPE_DRM_PRIME_2, NULL);
-    expect_refusal("DRM_PRIME_2 without a descriptor", vaCreateSurfaces(dpy, VA_RT_FORMAT_YUV420, w, h, sid, 1, a, 1), dpy, sid, 1);
+    expect_refusal("DRM_PRIME_2 without a descriptor", vaCreateSurfaces(dpy, VA_RT_FORMAT_YUV420, w, h, sid, 1, a, 1), E_PARAM, 1);
     fill_prime2(&d, &g, w, h, false, true);
     attr_mem(a, VA_SURFACE_ATTRIB_MEM_TYPE_USER_PTR, &d);
-    expect_refusal("memory type USER_PTR", vaCreateSurfaces(dpy, VA_RT_FORMAT_YUV420, w, h, sid, 1, a, 2), dpy, sid, 1);
+    expect_refusal("memory type USER_PTR", vaCreateSurfaces(dpy, VA_RT_FORMAT_YUV420, w, h, sid, 1, a, 2), E_MEM, 1);
 
     fill_prime2(&d, &g, w, h, false, true);                   /* an NV12 buffer for a call that asks for 10 bits */
     attr_mem(a, VA_SURFACE_ATTRIB_MEM_TYPE_DRM_PRIME_2, &d);
-    expect_refusal("RT format YUV420_10 with an NV12 buffer", vaCreateSurfaces(dpy, VA_RT_FORMAT_YUV420_10, w, h, sid, 1, a, 2), dpy, sid, 1);
+    expect_refusal("RT format YUV420_10 with an NV12 buffer", vaCreateSurfaces(dpy, VA_RT_FORMAT_YUV420_10, w, h, sid, 1, a, 2), E_FORMAT, 1);
     {
         VASurfaceAttrib a3[3];
         attr_mem(a3, VA_SURFACE_ATTRIB_MEM_TYPE_DRM_PRIME_2, &d);
         a3[2].type = VASurfaceAttribPixelFormat; a3[2].flags = VA_SURFACE_ATTRIB_SETTABLE;
         a3[2].value.type = VAGenericValueTypeInteger; a3[2].value.value.i = (int)VA_FOURCC_P010;
-        expect_refusal("a P010 pixel format attribute with an NV12 buffer", vaCreateSurfaces(dpy, VA_RT_FORMAT_YUV420, w, h, sid, 1, a3, 3), dpy, sid, 1);
+        expect_refusal("a P010 pixel format attribute with an NV12 buffer", vaCreateSurfaces(dpy, VA_RT_FORMAT_YUV420, w, h, sid, 1, a3, 3), E_FORMAT, 1);
     }
     fill_prime2(&d, &g, w, h, false, true); d.width = (uint32_t)w / 2;
-    expect_refusal("a descriptor that states a narrower buffer than the surface", import_prime2(dpy, &d, w, h, false, sid, 1), dpy, sid, 1);
+    expect_refusal("a descriptor that states a narrower buffer than the surface", import_prime2(dpy, &d, w, h, false, sid, 1), E_PARAM, 1);
 
     fill_prime2(&d, &g, w, h, false, true);
     attr_mem(a, VA_SURFACE_ATTRIB_MEM_TYPE_DRM_PRIME_2, &d); a[0].value.type = VAGenericValueTypePointer; a[0].value.value.p = &d;
-    expect_refusal("a memory type attribute that is not an integer", vaCreateSurfaces(dpy, VA_RT_FORMAT_YUV420, w, h, sid, 1, a, 2), dpy, sid, 1);
+    expect_refusal("a memory type attribute that is not an integer", vaCreateSurfaces(dpy, VA_RT_FORMAT_YUV420, w, h, sid, 1, a, 2), E_PARAM, 1);
     attr_mem(a, VA_SURFACE_ATTRIB_MEM_TYPE_DRM_PRIME_2, &d); a[1].value.type = VAGenericValueTypeInteger; a[1].value.value.i = g.fd;
-    expect_refusal("a descriptor attribute that is not a pointer", vaCreateSurfaces(dpy, VA_RT_FORMAT_YUV420, w, h, sid, 1, a, 2), dpy, sid, 1);
+    expect_refusal("a descriptor attribute that is not a pointer", vaCreateSurfaces(dpy, VA_RT_FORMAT_YUV420, w, h, sid, 1, a, 2), E_PARAM, 1);
 
     /* not an import: the whole mask the driver lists, and no buffer.  The driver allocates, as it always did. */
     attr_mem(a, VA_SURFACE_ATTRIB_MEM_TYPE_VA | VA_SURFACE_ATTRIB_MEM_TYPE_DRM_PRIME_2, NULL);
@@ -637,18 +965,18 @@ static void run_rejects(VADisplay dpy) {
     else { OK("memory type VA|DRM_PRIME_2 without a buffer: allocated by the driver"); vaDestroySurfaces(dpy, sid, 1); }
 
     fill_extbuf(&e, fds, &g, 1, w, h, false);
-    expect_refusal("DRM_PRIME: two surfaces, one buffer", import_extbuf(dpy, &e, w, h, false, sid, 2), dpy, sid, 2);
+    expect_refusal("DRM_PRIME: two surfaces, one buffer", import_extbuf(dpy, &e, w, h, false, sid, 2), E_PARAM, 2);
     fill_extbuf(&e, fds, &g, 1, w, h, false); e.pitches[1] = pitch * 2;
-    expect_refusal("DRM_PRIME: two different pitches", import_extbuf(dpy, &e, w, h, false, sid, 1), dpy, sid, 1);
+    expect_refusal("DRM_PRIME: two different pitches", import_extbuf(dpy, &e, w, h, false, sid, 1), E_PARAM, 1);
     fill_extbuf(&e, fds, &g, 1, w, h, false); e.num_planes = 3;
-    expect_refusal("DRM_PRIME: three planes", import_extbuf(dpy, &e, w, h, false, sid, 1), dpy, sid, 1);
+    expect_refusal("DRM_PRIME: three planes", import_extbuf(dpy, &e, w, h, false, sid, 1), E_PARAM, 1);
     fill_extbuf(&e, fds, &g, 1, w, h, false); e.pixel_format = VA_FOURCC('I','4','2','0');
-    expect_refusal("DRM_PRIME: pixel format I420", import_extbuf(dpy, &e, w, h, false, sid, 1), dpy, sid, 1);
+    expect_refusal("DRM_PRIME: pixel format I420", import_extbuf(dpy, &e, w, h, false, sid, 1), E_FORMAT, 1);
     fill_extbuf(&e, fds, &g, 1, w, h, false); e.flags = VA_SURFACE_EXTBUF_DESC_PROTECTED;
-    expect_refusal("DRM_PRIME: protected buffer", import_extbuf(dpy, &e, w, h, false, sid, 1), dpy, sid, 1);
+    expect_refusal("DRM_PRIME: protected buffer", import_extbuf(dpy, &e, w, h, false, sid, 1), E_MEM, 1);
     Buf pair[2] = { g, small };                           /* the second buffer is bad: the first surface must be undone */
     fill_extbuf(&e, fds, pair, 2, w, h, false); e.data_size = 0;
-    expect_refusal("DRM_PRIME: second of two buffers too small", import_extbuf(dpy, &e, w, h, false, sid, 2), dpy, sid, 2);
+    expect_refusal("DRM_PRIME: second of two buffers too small", import_extbuf(dpy, &e, w, h, false, sid, 2), E_PARAM, 2);
 
     /* refusals must leave nothing behind: the full surface table (128) can still be filled and emptied, twice */
     fill_prime2(&d, &g, w, h, false, true);
@@ -657,7 +985,13 @@ static void run_rejects(VADisplay dpy) {
         for (; k < 128; k++) if (import_prime2(dpy, &d, w, h, false, &many[k], 1) != VA_STATUS_SUCCESS) break;
         if (k) vaDestroySurfaces(dpy, many, k);
         if (k < 128) { FAIL("only %d of 128 imports of one buffer fitted in round %d: the refusals or the destroys left surfaces behind", k, round + 1); break; }
-        if (round == 1) OK("128 surfaces imported and destroyed twice after the refusals: nothing left behind");
+        if (round == 1) OK("128 surfaces imported and destroyed twice after the refusals: no surface slot left behind");
+    }
+    {
+        int fds_after = nfds();
+        if (fds_before < 0) note_not_run("the descriptor count (no /proc/self/fd)");
+        else if (fds_after == fds_before) OK("%d descriptors open before the refusals and after them: none left behind", fds_before);
+        else FAIL("%d descriptors open before the refusals, %d after: the refusals or the undone surfaces left %d behind", fds_before, fds_after, fds_after - fds_before);
     }
 out:
     buf_free(&g); buf_free(&g2); buf_free(&small);
@@ -693,13 +1027,18 @@ int main(int argc, char **argv) {
     for (int i = 0; i + 1 < nclip; i += 2) {
         int before = failures;
         run_pair(dpy, &clip[i], &clip[i + 1]);
-        if (clip[i].ref[0] && clip[i + 1].ref[0]) run_pool(dpy, &clip[i], &clip[i + 1]);      /* needs the references */
-        else if (failures == before) FAIL("no reference pictures");
+        if (clip[i].ref[0] && clip[i + 1].ref[0]) {                                           /* these need the references */
+            run_pool(dpy, &clip[i], &clip[i + 1]);
+            run_guards(dpy, &clip[i]);
+            run_lifetime(dpy, &clip[i]);
+        } else if (failures == before) FAIL("no reference pictures");
     }
     run_rejects(dpy);
 
     vaTerminate(dpy); close(fd);
     for (int i = 0; i < nclip; i++) for (int k = 0; k < MAX_PICS; k++) free(clip[i].data[k]);
-    printf("%s: %d failure%s\n", failures ? "FAIL" : "PASS", failures, failures == 1 ? "" : "s");
+    if (rejects_only) note_not_run("every stage that decodes (no clips given)");
+    printf("%s: %d failure%s%s%s%s\n", failures ? "FAIL" : "PASS", failures, failures == 1 ? "" : "s",
+           not_run[0] ? " (not run: " : "", not_run, not_run[0] ? ")" : "");
     return failures ? 1 : 0;
 }
