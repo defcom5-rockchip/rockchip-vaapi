@@ -18,8 +18,8 @@
 #   CC                   compiler (default cc)
 #
 # Expected with the fix: every check line "ok", "PASS: 0 failures" after each run and "ALL PASS" at the end, exit
-# status 0.  With the 4.0.0 driver: "FAIL: 0 of 8 client buffers hold the decoded picture", "FAIL: 0 of 8 pooled
-# buffers show the second clip; 8 still show the FIRST clip (the stale-picture bug)" and one "accepted" FAIL per reject
+# status 0.  With the 4.0.0 driver: "FAIL: 0 of 8 client buffers hold the decoded picture", "FAIL: 0 of 7 re-imported
+# buffers show the second clip; 7 still show the FIRST clip (the stale-picture bug)" and one "accepted" FAIL per reject
 # case; "SOME CHECKS FAILED", exit status 1.
 set -eu
 here=$(cd "$(dirname "$0")/.." && pwd)

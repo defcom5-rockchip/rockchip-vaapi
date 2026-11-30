@@ -15,10 +15,11 @@
  *               descriptor Chromium sends), the client's fds closed at once, and the second clip -- another codec if
  *               you pass one -- decoded: the buffers must now hold the second clip (the Chromium case; an old driver
  *               leaves the first clip in them)
- *   pool        the Chromium sequence with the driver's own buffers: surfaces allocated by the driver and exported,
- *               the first clip decoded, context and surfaces destroyed, the exported dma-bufs imported again
- *               (DRM_PRIME) and the second clip decoded by a new context: the exports must show the second clip
- *               (an old driver leaves the first clip in them: "the stale-picture bug")
+ *   pool        the Chromium sequence with the driver's own buffers: surfaces allocated by the driver and exported
+ *               (one per call, usage hint only), the first clip decoded, context and surfaces destroyed, the exported
+ *               dma-bufs imported again, one vaCreateSurfaces(DRM_PRIME) call each, plus one new driver-allocated
+ *               surface in the same context, and the second clip decoded: every frame must show the second clip
+ *               (an old driver leaves the first clip in the re-imported ones: "the stale-picture bug")
  *   rejects     descriptions the driver cannot honour must fail, one by one
  *
  * Build (on the board):
@@ -454,70 +455,84 @@ out:
     for (int i = 0; i < made; i++) buf_free(&buf[i]);
 }
 
-/* The Chromium sequence itself, with the driver's own buffers: surfaces allocated by the driver and exported before
-   anything is decoded (the client's frame pool), the first clip decoded and seen through those exports; then context
-   and surfaces destroyed, the exported dma-bufs imported again as new surfaces (DRM_PRIME), and the second clip
-   decoded by a new context.  The pool must show the second clip. */
+/* A driver-allocated surface the way Chromium makes one for its frame pool: one surface per call, the usage hint as
+   the only attribute, then vaSyncSurface and vaExportSurfaceHandle before anything is decoded into it.  The export
+   is mapped read-only: it is what Chromium's compositor would sample. */
+static int pool_frame(VADisplay dpy, int w, int h, bool ten, VASurfaceID *sid, Buf *p) {
+    VASurfaceAttrib hint = { .type = VASurfaceAttribUsageHint, .flags = VA_SURFACE_ATTRIB_SETTABLE,
+                             .value = { .type = VAGenericValueTypeInteger, .value.i = VA_SURFACE_ATTRIB_USAGE_HINT_DECODER } };
+    VADRMPRIMESurfaceDescriptor d; struct stat sb;
+    memset(&d, 0, sizeof d); memset(p, 0, sizeof *p); p->fd = -1;
+    if (vaCreateSurfaces(dpy, ten ? VA_RT_FORMAT_YUV420_10 : VA_RT_FORMAT_YUV420, w, h, sid, 1, &hint, 1) != VA_STATUS_SUCCESS) return -1;
+    if (vaSyncSurface(dpy, *sid) != VA_STATUS_SUCCESS ||
+        vaExportSurfaceHandle(dpy, *sid, VA_SURFACE_ATTRIB_MEM_TYPE_DRM_PRIME_2,
+                              VA_EXPORT_SURFACE_READ_ONLY | VA_EXPORT_SURFACE_SEPARATE_LAYERS, &d) != VA_STATUS_SUCCESS) {
+        vaDestroySurfaces(dpy, sid, 1); return -1;
+    }
+    p->fd = d.objects[0].fd;
+    for (unsigned k = 1; k < d.num_objects; k++) close(d.objects[k].fd);
+    off_t end = lseek(p->fd, 0, SEEK_END);
+    p->size = end > 0 ? (size_t)end : d.objects[0].size;
+    p->pitch = d.layers[0].pitch[0];
+    p->rows = p->pitch ? d.layers[1].offset[0] / p->pitch : 0;
+    if (fstat(p->fd, &sb) == 0) p->ino = sb.st_ino;
+    p->map = mmap(NULL, p->size, PROT_READ, MAP_SHARED, p->fd, 0);
+    if (p->map == MAP_FAILED) p->map = NULL;
+    if (d.num_objects != 1 || d.num_layers != 2 || !p->map || p->rows < (uint32_t)h) { buf_free(p); vaDestroySurfaces(dpy, sid, 1); return -1; }
+    return 0;
+}
+
+/* The Chromium sequence itself, with the driver's own buffers: a pool of driver-allocated, exported surfaces, the
+   first clip decoded and seen through those exports; then context and surfaces destroyed, the pooled dma-bufs
+   imported again as new surfaces, one vaCreateSurfaces(DRM_PRIME) call each, and the second clip decoded by a new
+   context.  As on the board, one frame of the second decoder is a NEW driver-allocated surface (the pool grew by
+   one), so imported and driver-allocated surfaces serve one context.  Every frame must show the second clip. */
 static void run_pool(VADisplay dpy, Clip *a, Clip *b) {
     int w = a->w, h = a->h, n = a->n; bool ten = a->ten;
     printf("== pool: driver-allocated surfaces exported, %s decoded; destroyed, the exports imported again, %s decoded\n", a->path, b->path);
     VASurfaceID sid[MAX_PICS];
-    Buf pool[MAX_PICS];
-    VASurfaceAttrib pf = { .type = VASurfaceAttribPixelFormat, .flags = VA_SURFACE_ATTRIB_SETTABLE,
-                           .value = { .type = VAGenericValueTypeInteger, .value.i = (int)(ten ? VA_FOURCC_P010 : VA_FOURCC_NV12) } };
-    VAStatus st = vaCreateSurfaces(dpy, ten ? VA_RT_FORMAT_YUV420_10 : VA_RT_FORMAT_YUV420, w, h, sid, n, &pf, 1);
-    if (st != VA_STATUS_SUCCESS) { FAIL("vaCreateSurfaces: %s", vaErrorStr(st)); return; }
-    int got = 0;
-    for (; got < n; got++) {                              /* sync, then export: what Chromium does with a new surface */
-        VADRMPRIMESurfaceDescriptor d; struct stat sb;
-        memset(&d, 0, sizeof d); memset(&pool[got], 0, sizeof pool[got]);
-        if (vaSyncSurface(dpy, sid[got]) != VA_STATUS_SUCCESS ||
-            vaExportSurfaceHandle(dpy, sid[got], VA_SURFACE_ATTRIB_MEM_TYPE_DRM_PRIME_2,
-                                  VA_EXPORT_SURFACE_READ_ONLY | VA_EXPORT_SURFACE_SEPARATE_LAYERS, &d) != VA_STATUS_SUCCESS) break;
-        Buf *p = &pool[got];
-        p->fd = d.objects[0].fd;
-        for (unsigned k = 1; k < d.num_objects; k++) close(d.objects[k].fd);
-        off_t end = lseek(p->fd, 0, SEEK_END);
-        p->size = end > 0 ? (size_t)end : d.objects[0].size;
-        p->pitch = d.layers[0].pitch[0];
-        p->rows = p->pitch ? d.layers[1].offset[0] / p->pitch : 0;
-        if (fstat(p->fd, &sb) == 0) p->ino = sb.st_ino;
-        p->map = mmap(NULL, p->size, PROT_READ, MAP_SHARED, p->fd, 0);
-        if (d.num_objects != 1 || d.num_layers != 2 || p->map == MAP_FAILED || p->rows < (uint32_t)h) {
-            if (p->map == MAP_FAILED) p->map = NULL;
-            got++; break;
-        }
-    }
-    if (got < n || !pool[n - 1].map) { FAIL("could not export and map the %d surfaces", n); vaDestroySurfaces(dpy, sid, n); goto out; }
+    Buf pool[MAX_PICS], extra;
+    VAStatus st;
+    int got = 0, good = 0;
+    memset(&extra, 0, sizeof extra); extra.fd = -1;
+    for (; got < n; got++) if (pool_frame(dpy, w, h, ten, &sid[got], &pool[got])) break;
+    if (got < n) { FAIL("could not allocate, export and map surface %d of %d", got + 1, n); if (got) vaDestroySurfaces(dpy, sid, got); goto out; }
     if (decode_clip(dpy, a, sid)) { FAIL("decode of the first clip failed"); vaDestroySurfaces(dpy, sid, n); goto out; }
-    int good = 0;
     for (int i = 0; i < n; i++) good += buf_hash(&pool[i], w, h, ten) == a->ref[i];
     if (good == n) OK("the %d exported buffers show the first clip", n);
     else FAIL("%d of %d exported buffers show the first clip", good, n);
-    vaDestroySurfaces(dpy, sid, n);
+    for (int i = 0; i < n; i++) vaDestroySurfaces(dpy, &sid[i], 1);          /* one by one, as Chromium does */
 
     int ns = 0;
-    for (; ns < n; ns++) {                                /* one buffer per call, the descriptor Chromium fills */
+    for (; ns < n - 1; ns++) {                            /* one buffer per call, the descriptor Chromium fills */
         VASurfaceAttribExternalBuffers e; uintptr_t fd1;
         fill_extbuf(&e, &fd1, &pool[ns], 1, w, h, ten);
+        e.data_size = (uint32_t)pool[ns].size;            /* Chromium states the file's size */
         st = import_extbuf(dpy, &e, w, h, ten, &sid[ns], 1);
         if (st != VA_STATUS_SUCCESS) { FAIL("vaCreateSurfaces(DRM_PRIME) over exported buffer %d: %s", ns, vaErrorStr(st)); break; }
+    }
+    if (ns == n - 1) {
+        if (pool_frame(dpy, w, h, ten, &sid[n - 1], &extra)) FAIL("could not add a driver-allocated surface next to the imported ones");
+        else ns = n;
     }
     if (ns == n) {
         if (decode_clip(dpy, b, sid)) FAIL("decode of the second clip into the re-imported pool failed");
         else {
             int stale = 0; good = 0;
-            for (int i = 0; i < n; i++) {
+            for (int i = 0; i < n - 1; i++) {
                 uint64_t x = buf_hash(&pool[i], w, h, ten);
                 good += x == b->ref[i]; stale += x == a->ref[i];
             }
-            if (good == n) OK("the %d pooled buffers now show the second clip", n);
-            else FAIL("%d of %d pooled buffers show the second clip; %d still show the FIRST clip (the stale-picture bug)", good, n, stale);
+            if (good == n - 1) OK("the %d re-imported buffers now show the second clip", n - 1);
+            else FAIL("%d of %d re-imported buffers show the second clip; %d still show the FIRST clip (the stale-picture bug)", good, n - 1, stale);
+            if (buf_hash(&extra, w, h, ten) == b->ref[n - 1]) OK("the driver-allocated surface in the same context shows its picture too");
+            else FAIL("the driver-allocated surface next to the imported ones does not show its picture");
         }
     }
-    if (ns) vaDestroySurfaces(dpy, sid, ns);
+    for (int i = 0; i < ns; i++) vaDestroySurfaces(dpy, &sid[i], 1);
 out:
-    for (int i = 0; i < got && i < n; i++) buf_free(&pool[i]);
+    for (int i = 0; i < got; i++) buf_free(&pool[i]);
+    buf_free(&extra);
 }
 
 static void expect_refusal(const char *what, VAStatus st, VADisplay dpy, VASurfaceID *sid, unsigned n) {

@@ -168,6 +168,10 @@ int main(void) {
     d = prime2(0, 1, 65536, 4320); d.layers[0].offset[1] = 0xffff0000u; d.objects[0].size = 0;
     p2("a layout too large for the driver's arithmetic", d, 3840, 2160, INVAL, 0, 0);
 
+    /* exactly what Chromium 156 sent on the board for a pooled 4K frame: one fd, the dma-buf's real size (the driver
+       allocates 3 bytes a sample), picture size filled in, no flags */
+    e = extbuf(0, 3840, 2160); e.num_buffers = 1; e.data_size = 24883200; e.width = 3840; e.height = 2160;
+    eb("DRM_PRIME as Chromium sends it (4K pooled frame)", e, 0, 3840, 2160, OKAY, 3840, 2160, 7);
     eb("DRM_PRIME NV12 3840x2160, first buffer",      extbuf(0, 3840, 2160), 0, 3840, 2160, OKAY, 3840, 2160, 7);
     eb("DRM_PRIME NV12 3840x2160, second buffer",     extbuf(0, 3840, 2160), 1, 3840, 2160, OKAY, 3840, 2160, 8);
     eb("DRM_PRIME P010 3840x2160",                    extbuf(1, 7680, 2160), 0, 3840, 2160, OKAY, 3840, 2160, 7);
