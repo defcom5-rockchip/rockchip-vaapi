@@ -3165,11 +3165,42 @@ static void av1_pace(RKContext *c, RKDriver *d, VAContextID cid, VASurfaceID sid
     }
 }
 
+/* The bit depth of the picture the client just handed over, as far as its own parameters say: 1 = 10-bit, 0 = 8-bit,
+   -1 = not told here (AV1 looks at its picture parameters itself, in do_av1_decode_locked). */
+static int picture_is_10bit(const RKContext *c) {
+    switch (c->coding) {
+    case MPP_VIDEO_CodingAVC:  return c->last_pp.bit_depth_luma_minus8 > 0;
+    case MPP_VIDEO_CodingHEVC: return c->last_pp_hevc.bit_depth_luma_minus8 > 0;
+    case MPP_VIDEO_CodingVP9:  return c->profile == VAProfileVP9Profile2;
+    case MPP_VIDEO_CodingVP8:  return 0;
+    default:                   return -1;
+    }
+}
+
 static VAStatus rk_EndPicture(VADriverContextP ctx, VAContextID ctx_id) {
     LOG("EndPicture: ctx=0x%x", ctx_id);
     RKDriver  *d = drv_from_ctx(ctx);
     RKContext *c = context_by_id(d, ctx_id);
     if (!c) return VA_STATUS_ERROR_INVALID_CONTEXT;
+
+    /* An imported surface is the client's buffer of one bit depth; a picture of the other depth cannot be written
+       into it (rk_copy_into_surface).  Where the client's own parameters name the depth, say so now, before MPP
+       decodes anything: a client that never syncs its pictures (Chromium) learns of it only from this call.  The
+       copy keeps its own guard for a stream that turns out other than announced. */
+    if (c->coding != MPP_VIDEO_CodingAV1) {
+        RKSurface *rt = surface_by_id(d, c->render_target);
+        int ten = (rt && rt->imported) ? picture_is_10bit(c) : -1;
+        if (ten >= 0 && (ten != 0) != rt->rt_10bit) {
+            LOG("EndPicture: %d-bit picture for imported surface 0x%x, which is %s: refused", ten ? 10 : 8,
+                (unsigned)c->render_target, rt->rt_10bit ? "P010" : "NV12");
+            pthread_mutex_lock(&rt->lock);       /* nothing will come out of MPP for it: release whoever waits */
+            rt->decoded = true; rt->decode_failed = true;
+            pthread_cond_broadcast(&rt->cond);
+            pthread_mutex_unlock(&rt->lock);
+            c->h264_expect_second_field = false;
+            return VA_STATUS_ERROR_UNSUPPORTED_RT_FORMAT;
+        }
+    }
 
     VAStatus st;
     long long t_ep0 = rk_now_us();
