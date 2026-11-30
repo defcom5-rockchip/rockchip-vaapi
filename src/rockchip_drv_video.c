@@ -1531,7 +1531,7 @@ static int rk_copy_into_surface(MppFrame frame, RKSurface *s, VASurfaceID sid, M
     if (s->imported && dbuf == s->priv_buf && i10 != s->rt_10bit) {
         LOG("assign_mpp_frame: WARNING imported surface=0x%x is %s, MPP decoded a %d-bit picture — not written",
             (unsigned)sid, s->rt_10bit ? "P010" : "NV12", i10 ? 10 : 8);
-        *out_w = copy_w; *out_h = copy_h;
+        *out_w = 0; *out_h = 0;                  /* nothing was written: the surface keeps the size it had */
         return 0;
     }
     void *src = buf ? mpp_buffer_get_ptr(buf) : NULL;
@@ -1888,8 +1888,11 @@ static void assign_mpp_frame(MppFrame frame, RKContext *c, RKDriver *d)
         LOG("assign_mpp_frame: WARNING surface=0x%x created as %d-bit but decoded frame is %d-bit — "
             "a client that exported before decode holds a stale descriptor",
             sid, s->rt_10bit ? 10 : 8, MPP_FRAME_FMT_IS_YUV_10BIT(ffmt) ? 10 : 8);
-    if (fwidth  > 0) s->width   = copy_w;   /* clamped above: never beyond the exported layout */
-    if (fheight > 0) s->height  = copy_h;
+    /* The size of what the copy wrote: clamped there, never beyond the exported layout.  0 = the copy wrote nothing
+       (an imported surface and a picture of the other bit depth): the surface must not take the size of a picture
+       it does not hold -- vaGetImage, vaDeriveImage and the export size their reads and descriptions from it. */
+    if (fwidth  > 0 && copy_w > 0) s->width   = copy_w;
+    if (fheight > 0 && copy_h > 0) s->height  = copy_h;
     /* hstride/vstride are deliberately NOT updated from the MPP frame: they
        describe the layout already handed to the client by ExportSurfaceHandle.
        Changing them would desynchronise the importer's view of the buffer.
