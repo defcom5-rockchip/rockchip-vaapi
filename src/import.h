@@ -22,6 +22,7 @@ typedef struct {
     uint32_t pitch;       /* bytes per row, the same for both planes */
     uint32_t uv_offset;   /* byte offset of the interleaved chroma plane */
     uint64_t size;        /* the object size the client states (0 = not stated) */
+    uint32_t desc_w, desc_h;   /* the picture size the descriptor itself states (0 = not stated) */
 } RkImport;
 
 #define RK_IMPORT_WHY 192   /* room for the reason of a refusal, for the log */

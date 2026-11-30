@@ -611,6 +611,19 @@ static void run_rejects(VADisplay dpy) {
     attr_mem(a, VA_SURFACE_ATTRIB_MEM_TYPE_USER_PTR, &d);
     expect_refusal("memory type USER_PTR", vaCreateSurfaces(dpy, VA_RT_FORMAT_YUV420, w, h, sid, 1, a, 2), dpy, sid, 1);
 
+    fill_prime2(&d, &g, w, h, false, true);                   /* an NV12 buffer for a call that asks for 10 bits */
+    attr_mem(a, VA_SURFACE_ATTRIB_MEM_TYPE_DRM_PRIME_2, &d);
+    expect_refusal("RT format YUV420_10 with an NV12 buffer", vaCreateSurfaces(dpy, VA_RT_FORMAT_YUV420_10, w, h, sid, 1, a, 2), dpy, sid, 1);
+    {
+        VASurfaceAttrib a3[3];
+        attr_mem(a3, VA_SURFACE_ATTRIB_MEM_TYPE_DRM_PRIME_2, &d);
+        a3[2].type = VASurfaceAttribPixelFormat; a3[2].flags = VA_SURFACE_ATTRIB_SETTABLE;
+        a3[2].value.type = VAGenericValueTypeInteger; a3[2].value.value.i = (int)VA_FOURCC_P010;
+        expect_refusal("a P010 pixel format attribute with an NV12 buffer", vaCreateSurfaces(dpy, VA_RT_FORMAT_YUV420, w, h, sid, 1, a3, 3), dpy, sid, 1);
+    }
+    fill_prime2(&d, &g, w, h, false, true); d.width = (uint32_t)w / 2;
+    expect_refusal("a descriptor that states a narrower buffer than the surface", import_prime2(dpy, &d, w, h, false, sid, 1), dpy, sid, 1);
+
     fill_prime2(&d, &g, w, h, false, true);
     attr_mem(a, VA_SURFACE_ATTRIB_MEM_TYPE_DRM_PRIME_2, &d); a[0].value.type = VAGenericValueTypePointer; a[0].value.value.p = &d;
     expect_refusal("a memory type attribute that is not an integer", vaCreateSurfaces(dpy, VA_RT_FORMAT_YUV420, w, h, sid, 1, a, 2), dpy, sid, 1);

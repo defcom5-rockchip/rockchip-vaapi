@@ -162,6 +162,14 @@ int main(void) {
     p2("chroma at offset 0",                          d, 1280, 720, INVAL, 0, 0);
     d = prime2(0, 1, 1344, 736); d.objects[0].size = 1344 * 736 + 1344 * 359;
     p2("stated size one chroma row short",            d, 1280, 720, INVAL, 0, 0);
+    d = prime2(0, 1, 1344, 736); d.width = 1280; d.height = 720;
+    p2("descriptor states the picture size",          d, 1280, 720, OKAY, 1344, 736);
+    d = prime2(0, 1, 1344, 736); d.width = 1344; d.height = 736;
+    p2("descriptor states a larger size (the coded one)", d, 1280, 720, OKAY, 1344, 736);
+    d = prime2(0, 1, 1344, 736); d.width = 640; d.height = 720;
+    p2("descriptor states a narrower buffer than asked for", d, 1280, 720, INVAL, 0, 0);
+    d = prime2(0, 1, 1344, 736); d.width = 1280; d.height = 360;
+    p2("descriptor states a lower buffer than asked for", d, 1280, 720, INVAL, 0, 0);
     d = prime2(0, 1, 1344, 736); d.objects[0].fd = -1;
     p2("fd -1",                                       d, 1280, 720, INVAL, 0, 0);
     p2("width 0",                                     prime2(0, 1, 1344, 736), 0, 720, INVAL, 0, 0);
@@ -200,6 +208,8 @@ int main(void) {
     eb("DRM_PRIME protected buffer",                  e, 0, 1280, 720, MEMTYPE, 0, 0, 0);
     e = extbuf(0, 1344, 736); e.flags = VA_SURFACE_EXTBUF_DESC_ENABLE_TILING;
     eb("DRM_PRIME tiled buffer",                      e, 0, 1280, 720, MEMTYPE, 0, 0, 0);
+    e = extbuf(0, 1344, 736); e.width = 1280; e.height = 368;
+    eb("DRM_PRIME descriptor states a lower buffer",   e, 0, 1280, 720, INVAL, 0, 0, 0);
     e = extbuf(0, 1344, 736); e.data_size = 1344 * 736;
     eb("DRM_PRIME stated size without the chroma",    e, 0, 1280, 720, INVAL, 0, 0, 0);
 

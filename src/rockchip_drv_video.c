@@ -1098,8 +1098,15 @@ static VAStatus rk_CreateSurfaces2(VADriverContextP ctx,
         /* every buffer is checked before the first surface is made */
         if (st == VA_STATUS_SUCCESS) st = rk_import_layout(&im[i], width, height, &hs, &vs, why);
         if (st != VA_STATUS_SUCCESS) LOG("CreateSurfaces2: import refused (surface %u of %u): %s", i + 1, n, why);
+        /* The call names a depth too: the RT format, or a pixel format attribute, which wins over it (`ten` above).
+           The surface can only be what the buffer holds, so a call that asks for the other depth is refused rather
+           than answered with a surface of a depth the client did not ask for. */
+        else if (im[i].ten != ten) {
+            LOG("CreateSurfaces2: import refused (surface %u of %u): the call asks for a %d-bit surface (RT format 0x%x), the buffer is %s",
+                i + 1, n, ten ? 10 : 8, format, im[i].ten ? "P010" : "NV12");
+            st = VA_STATUS_ERROR_UNSUPPORTED_RT_FORMAT;
+        }
     }
-    /* the surface is what the buffer holds: its fourcc decides the depth, whatever the RT format said */
     if (st == VA_STATUS_SUCCESS)
         st = create_surfaces_impl(ctx, (int)width, (int)height, im[0].ten, (int)n, ids, im);
     free(im);

@@ -59,6 +59,7 @@ VAStatus rk_import_from_prime2(const VADRMPRIMESurfaceDescriptor *p, RkImport *i
 
     im->fd = p->objects[obj[0]].fd; im->ten = ten; im->pitch = pitch[0]; im->uv_offset = off[1];
     im->size = p->objects[obj[0]].size;
+    im->desc_w = p->width; im->desc_h = p->height;
     return VA_STATUS_SUCCESS;
 }
 
@@ -80,6 +81,7 @@ VAStatus rk_import_from_extbuf(const VASurfaceAttribExternalBuffers *e, unsigned
 
     im->fd = (int)e->buffers[idx]; im->ten = ten; im->pitch = e->pitches[0]; im->uv_offset = e->offsets[1];
     im->size = e->data_size;
+    im->desc_w = e->width; im->desc_h = e->height;
     return VA_STATUS_SUCCESS;
 }
 
@@ -93,6 +95,10 @@ VAStatus rk_import_layout(const RkImport *im, unsigned width, unsigned height, i
     unsigned bpp = im->ten ? 2 : 1;
     if (im->fd < 0 || width == 0 || height == 0 || width > 7680 || height > 4320)
         REFUSE(VA_STATUS_ERROR_INVALID_PARAMETER, "fd %d, %ux%u", im->fd, width, height);
+    /* the descriptor's own picture size, when it states one, must cover the surface asked for: a buffer described
+       as smaller than the surface contradicts the call (larger is fine: the surface is its top left part) */
+    if ((im->desc_w && im->desc_w < width) || (im->desc_h && im->desc_h < height))
+        REFUSE(VA_STATUS_ERROR_INVALID_PARAMETER, "the descriptor describes a %ux%u buffer, the surface asked for is %ux%u", im->desc_w, im->desc_h, width, height);
     if (im->pitch == 0 || im->pitch % bpp || im->pitch / bpp < width)
         REFUSE(VA_STATUS_ERROR_INVALID_PARAMETER, "a pitch of %u bytes cannot hold %u %s samples a row", im->pitch, width, im->ten ? "16-bit" : "8-bit");
     if (im->uv_offset % im->pitch || im->uv_offset / im->pitch < height)
