@@ -1,3 +1,32 @@
+rockchip-vaapi (4.5.0~rc1-1) resolute; urgency=medium
+
+  * Release candidate 1 for 4.5.0.
+  * Imported surfaces: vaCreateSurfaces with a client's dma-buf
+    (VA_SURFACE_ATTRIB_MEM_TYPE_DRM_PRIME with VASurfaceAttribExternalBuffers,
+    or DRM_PRIME_2 with VADRMPRIMESurfaceDescriptor) now wraps that buffer:
+    pictures are decoded or copied into it and vaExportSurfaceHandle returns
+    it. Until 4.0.0 the request was ignored and the surface got a private
+    buffer, so a client that re-imports its own frame pool when it
+    re-initialises a decoder (Chromium and Chrome at a mid-stream codec
+    change) showed buffers that were no longer written. DRM_PRIME is listed
+    among the settable memory types.
+  * A description the driver cannot honour (format, modifier, layout, size,
+    plane or object count, a read-only or non-dma-buf fd, protected memory,
+    a call that contradicts its descriptor) is refused by vaCreateSurfaces
+    with a VA error instead of a private buffer.
+  * Imported surfaces: a picture of the other bit depth is not written;
+    vaEndPicture refuses it when the parameters name the depth, and
+    vaSyncSurface reports VA_STATUS_ERROR_DECODING_ERROR for a picture that
+    was not written. Such a picture leaves the surface's size unchanged.
+  * DestroyContext: a finished surface lets go of its context id, and only
+    if that id is still the one being destroyed.
+  * RKVA_DUMP reads no further than a client's buffer.
+  * tests/va-import-surfaces: imports, re-imports over the same buffers, a
+    pool stage shaped like Chromium's, refusals, lifetime and descriptor
+    counts; tests/import-desc-test: 67 descriptor cases.
+
+ -- defcom5-rockchip <286489597+defcom5-rockchip@users.noreply.github.com>  Tue, 01 Dec 2026 06:29:35 +0000
+
 rockchip-vaapi (4.0.0-1) resolute; urgency=medium
 
   * Release 4.0.0 Number Nine "Pepper Pro": H.264 and HEVC conformance,
