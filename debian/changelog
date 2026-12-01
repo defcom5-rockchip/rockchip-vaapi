@@ -1,3 +1,57 @@
+rockchip-vaapi (4.5.0-1) resolute; urgency=medium
+
+  * Release 4.5.0 Number Nine "Pepper Pro": Chrome and Chromium no longer
+    freeze the picture when a video switches codec mid-stream (on our test
+    video, YouTube moves it from VP9 to AV1 about 20 seconds in). Sound and
+    decoding went on while the screen cycled through the last pictures of
+    the old codec, until a reload or a later change of resolution.
+  * Imported surfaces: vaCreateSurfaces with a client's dma-buf
+    (VA_SURFACE_ATTRIB_MEM_TYPE_DRM_PRIME with VASurfaceAttribExternalBuffers,
+    or DRM_PRIME_2 with VADRMPRIMESurfaceDescriptor) now wraps that buffer:
+    each decoded picture is copied into it (CPU or RGA, as for any surface)
+    and vaExportSurfaceHandle returns it. Up to 4.0.0 the request was
+    ignored and the surface got a private buffer, so a client that
+    re-imports its own frame pool when it re-initialises a decoder
+    (Chromium and Chrome at a mid-stream codec change) showed buffers that
+    were no longer written. DRM_PRIME is listed among the settable memory
+    types.
+  * A request the driver cannot honour is refused by vaCreateSurfaces with a
+    VA error instead of getting a private buffer: a memory type other than
+    VA, DRM_PRIME or DRM_PRIME_2; an import without a descriptor; a format,
+    modifier, layout, size, plane or object count it cannot use; a
+    read-only or non-dma-buf fd; protected memory; an attribute of the
+    wrong type; a call that contradicts its descriptor. A memory type that
+    includes VA and names no buffer still gets a private buffer.
+  * Imported surfaces: a picture whose bit depth differs from the imported
+    buffer's (10-bit into NV12, 8-bit into P010) is not written.
+    vaEndPicture refuses it where the client's parameters name the depth
+    (H.264, HEVC, VP8, VP9, AV1); for H.264, HEVC, VP8 and VP9, and for a
+    stream that turns out other than announced, vaSyncSurface then reports
+    VA_STATUS_ERROR_DECODING_ERROR. The surface keeps its size.
+  * vaDestroyContext clears the context id of each finished surface that
+    still belongs to the context being destroyed; a surface already taken
+    by another context keeps its id.
+  * RKVA_DUMP reads no further than a client's buffer.
+  * tests/va-import-surfaces: imports, re-imports over the same buffers, a
+    pool stage shaped like Chromium's, refusals, lifetime and descriptor
+    counts; tests/import-desc-test: 67 descriptor cases.
+  * Checked on an Orange Pi 5 Plus, one VP9 to AV1 switch each with the GPU
+    sandbox on: Chromium 156 with the installed package and Chrome 158 with
+    the same code built from source had every import request honoured,
+    none refused, and the picture kept moving; with the package Chrome did
+    not switch codec in four tries. Hardware output of VP9 8-bit, VP9
+    profile 2 and HEVC Main 10 is bit-identical to ffmpeg's software
+    decoder on three 20-second clips. Firefox 161 (two VP9 files) and mpv
+    (HEVC Main 10, VP9) still decode in hardware. The multi-decoder test
+    (10 rounds), the export-before-decode check and a 10-minute run of 193
+    decoders opened and closed in one mpv process pass. Not checked: a long
+    run in a browser, a 10-bit codec switch in a browser, AV1 in Firefox
+    and in the automated tests (KNOWN-ISSUES KI-23).
+  * Vendor string: Rockchip MPP VA-API Driver 4.5.0 Number Nine "Pepper Pro"
+    (defcom5). The name stays with the Pepper Pro series; the number moves.
+
+ -- defcom5-rockchip <286489597+defcom5-rockchip@users.noreply.github.com>  Tue, 01 Dec 2026 18:09:52 +0000
+
 rockchip-vaapi (4.0.0-1) resolute; urgency=medium
 
   * Release 4.0.0 Number Nine "Pepper Pro": H.264 and HEVC conformance,
@@ -28,7 +82,7 @@ rockchip-vaapi (4.0.0-1) resolute; urgency=medium
     (defcom5). Named after Number Nine's Pepper Pro series (1988-1990), the
     TIGA boards that followed the Pepper SGT.
 
- -- defcom5-rockchip <286489597+defcom5-rockchip@users.noreply.github.com>  Sun, 25 Oct 2026 18:40:00 -0700
+ -- defcom5-rockchip <286489597+defcom5-rockchip@users.noreply.github.com>  Mon, 26 Oct 2026 01:40:00 +0000
 
 rockchip-vaapi (3.5.0-1) resolute; urgency=medium
 
@@ -63,7 +117,7 @@ rockchip-vaapi (3.5.0-1) resolute; urgency=medium
     (defcom5). Named after Number Nine's Pepper SGT co-processor board of
     1987.
 
- -- defcom5-rockchip <286489597+defcom5-rockchip@users.noreply.github.com>  Mon, 19 Oct 2026 04:37:52 -0700
+ -- defcom5-rockchip <286489597+defcom5-rockchip@users.noreply.github.com>  Mon, 19 Oct 2026 11:37:52 +0000
 
 rockchip-vaapi (3.5.0~rc4-1) resolute; urgency=medium
 
@@ -76,7 +130,7 @@ rockchip-vaapi (3.5.0~rc4-1) resolute; urgency=medium
     3 s cap; a failed early submit or tile-buffer allocation releases the
     surfaces' waiters.  No behaviour change on the tested paths.
 
- -- defcom5-rockchip <286489597+defcom5-rockchip@users.noreply.github.com>  Mon, 19 Oct 2026 03:31:53 -0700
+ -- defcom5-rockchip <286489597+defcom5-rockchip@users.noreply.github.com>  Mon, 19 Oct 2026 10:31:53 +0000
 
 rockchip-vaapi (3.5.0~rc3-1) resolute; urgency=medium
 
@@ -187,7 +241,7 @@ rockchip-vaapi (3.0.0-1) resolute; urgency=medium
   * Vendor string: Rockchip MPP VA-API Driver 3.0.0 "Plaid Number Nine"
     (defcom5). Named after Number Nine's Pepper co-processor boards.
 
- -- defcom5-rockchip <286489597+defcom5-rockchip@users.noreply.github.com>  Sun, 11 Oct 2026 19:00:00 -0700
+ -- defcom5-rockchip <286489597+defcom5-rockchip@users.noreply.github.com>  Mon, 12 Oct 2026 02:00:00 +0000
 
 rockchip-vaapi (2.5.0-1) resolute; urgency=medium
 
@@ -207,7 +261,7 @@ rockchip-vaapi (2.5.0-1) resolute; urgency=medium
   * Versions 1.0.12 to 2.2.0 were released from the repository without
     entries here; see the GitHub releases.
 
- -- defcom5-rockchip <286489597+defcom5-rockchip@users.noreply.github.com>  Fri, 09 Oct 2026 13:00:00 -0700
+ -- defcom5-rockchip <286489597+defcom5-rockchip@users.noreply.github.com>  Fri, 09 Oct 2026 20:00:00 +0000
 
 rockchip-vaapi (1.0.11-1) noble; urgency=high
 
