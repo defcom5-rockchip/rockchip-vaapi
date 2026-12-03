@@ -1,0 +1,40 @@
+t+0s browser=google-chrome driver=system extra='--autoplay-policy=no-user-gesture-required' url=https://www.youtube.com/watch?v=enYt0JR6kwo&t=0s out=<run-dir>
+t+11s try 1: started on VP9 (rkvdec 389 in 4 s); waiting up to 100 s for the switch to AV1
+t+115s try 1: no switch within 100 s
+################ RESULT: noswitch
+driver log: 36102 lines; loaded from: 
+imported from client fd: 0   placeholder: 26   import refused: 0   n_attribs=2 requests: 0
+configs:       2 CreateConfig: profile=19       2 CreateConfig: profile=17       2 CreateConfig: profile=18       2 CreateConfig: profile=21       2 CreateConfig: profile=32       1 CreateConfig: prof
+driver error-like lines: 0
+max n25 while chrome held the decoder in this run: 26
+out: <run-dir>   (the browser is left running)
+t+129s browser=google-chrome driver=system extra='--autoplay-policy=no-user-gesture-required' url=https://www.youtube.com/watch?v=enYt0JR6kwo&t=0s out=<run-dir>
+t+139s try 1: started on VP9 (rkvdec 423 in 4 s); waiting up to 100 s for the switch to AV1
+t+244s try 1: no switch within 100 s
+################ RESULT: noswitch
+driver log: 35850 lines; loaded from: 
+imported from client fd: 0   placeholder: 26   import refused: 0   n_attribs=2 requests: 0
+configs:       2 CreateConfig: profile=19       2 CreateConfig: profile=17       2 CreateConfig: profile=18       2 CreateConfig: profile=21       2 CreateConfig: profile=32       1 CreateConfig: prof
+driver error-like lines: 0
+max n25 while chrome held the decoder in this run: 26
+out: <run-dir>   (the browser is left running)
+t+248s browser=google-chrome driver=system extra='--autoplay-policy=no-user-gesture-required' url=https://www.youtube.com/watch?v=enYt0JR6kwo&t=0s out=<run-dir>
+t+259s try 1: started on VP9 (rkvdec 354 in 4 s); waiting up to 100 s for the switch to AV1
+t+363s try 1: no switch within 100 s
+################ RESULT: noswitch
+driver log: 35858 lines; loaded from: 
+imported from client fd: 0   placeholder: 26   import refused: 0   n_attribs=2 requests: 0
+configs:       2 CreateConfig: profile=19       2 CreateConfig: profile=17       2 CreateConfig: profile=18       2 CreateConfig: profile=21       2 CreateConfig: profile=32       1 CreateConfig: prof
+driver error-like lines: 0
+max n25 while chrome held the decoder in this run: 26
+out: <run-dir>   (the browser is left running)
+t+368s browser=google-chrome driver=system extra='--autoplay-policy=no-user-gesture-required' url=https://www.youtube.com/watch?v=enYt0JR6kwo&t=0s out=<run-dir>
+t+378s try 1: started on VP9 (rkvdec 348 in 4 s); waiting up to 100 s for the switch to AV1
+t+482s try 1: no switch within 100 s
+################ RESULT: noswitch
+driver log: 35816 lines; loaded from: 
+imported from client fd: 0   placeholder: 26   import refused: 0   n_attribs=2 requests: 0
+configs:       2 CreateConfig: profile=19       2 CreateConfig: profile=17       2 CreateConfig: profile=18       2 CreateConfig: profile=21       2 CreateConfig: profile=32       1 CreateConfig: prof
+driver error-like lines: 0
+max n25 while chrome held the decoder in this run: 26
+out: <run-dir>   (the browser is left running)

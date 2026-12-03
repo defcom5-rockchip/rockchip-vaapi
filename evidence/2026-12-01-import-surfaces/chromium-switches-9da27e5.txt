@@ -1,0 +1,32 @@
+chromium-stderr.log notes.txt rkva-driver.log 
+t+0s launch: RK_VAAPI_LOG=<run-dir>/rkva-driver.log chromium --ozone-platform=wayland --disable-gpu-sandbox --enable-logging=stderr  url=https://www.youtube.com/watch?v=enYt0JR6kwo&t=0s  out=
+t+8s try 1: waiting up to 30 s for Chromium to hold the decoder
+t+38s try 1: Chromium never opened the decoder (ad? not playing?)
+t+39s try 2: waiting up to 30 s for Chromium to hold the decoder
+t+70s try 2: Chromium never opened the decoder (ad? not playing?)
+t+71s try 3: waiting up to 30 s for Chromium to hold the decoder
+t+102s try 3: Chromium never opened the decoder (ad? not playing?)
+t+103s try 4: waiting up to 30 s for Chromium to hold the decoder
+t+134s try 4: Chromium never opened the decoder (ad? not playing?)
+t+135s try 5: waiting up to 30 s for Chromium to hold the decoder
+t+166s try 5: Chromium never opened the decoder (ad? not playing?)
+t+167s try 6: waiting up to 30 s for Chromium to hold the decoder
+t+198s try 6: Chromium never opened the decoder (ad? not playing?)
+--- driver answers to imports
+imported from client fd: 150   placeholder prime_fd: 170   import refused: 0
+[rk-vaapi pid=2495688 tid=2498068 t=62470272.643] CreateSurfaces: surface 3840x2160 imported from client fd=216: prime_fd=38 NV12 pitch=3840 chroma at 8294400 (stride 3840x2160), 24883200 bytes usable, 2160 rows
+[rk-vaapi pid=2495688 tid=2498068 t=62470317.686] CreateSurfaces: surface 3840x2160 imported from client fd=233: prime_fd=74 NV12 pitch=3840 chroma at 8294400 (stride 3840x2160), 24883200 bytes usable, 2160 rows
+--- configs in order
+      2 CreateConfig: profile=13       2 CreateConfig: profile=6       2 CreateConfig: profile=7       2 CreateConfig: profile=14       2 CreateConfig: profile=19       2 CreateConfig: profile=17       2 CreateConfig: profile=18       2 CreateConfig: profile=21       2 CreateConfig: profile=32       2 CreateConfig: profile=19       1 CreateConfig: profile=32       1 CreateConfig: profile=19       1 CreateConfig: profile=32       1 CreateConfig: profile=19       1 CreateConfig: profile=32       1 CreateConfig: profile=19       1 CreateConfig: profile=32       1 CreateConfig: profile=19       1 CreateConfig: profile=32       1 CreateConfig: profile=19       1 CreateConfig: profile=32 
+BeginPicture: 11592  DestroyContext: 24
+--- driver warnings/errors
+--- pace lines for import contexts
+     13 pace: context 0x2000000: the client imports surfaces before decoding into them
+      1 pace: context 0x2000000: start window done: 25 shown pictures in 796 ms, 755754 us in EndPicture
+      1 pace: context 0x2000000: start window done: 25 shown pictures in 786 ms, 755062 us in EndPicture
+      1 pace: context 0x2000000: start window done: 25 shown pictures in 763 ms, 691478 us in EndPicture
+      1 pace: context 0x2000000: start window done: 25 shown pictures in 741 ms, 697592 us in EndPicture
+      1 pace: context 0x2000000: start window done: 25 shown pictures in 722 ms, 677157 us in EndPicture
+--- chromium now
+11
+t+226s 25 10 79 1322 90 0 0 chromium:2495688,

@@ -1,0 +1,38 @@
+=== NEW driver (branch 85b2f7e)
+exit=0
+  ok:   a pitch narrower than the picture: refused (invalid parameter)
+  ok:   two different pitches: refused (invalid parameter)
+  ok:   a chroma offset that is not whole rows: refused (invalid parameter)
+  ok:   chroma starting inside the luma rows: refused (invalid parameter)
+  ok:   luma not at offset 0: refused (invalid parameter)
+  ok:   a stated size too small for the picture: refused (invalid parameter)
+  ok:   a buffer too small for the picture (size not stated): refused (invalid parameter)
+  ok:   a buffer smaller than its description says: refused (invalid parameter)
+  ok:   two surfaces from one DRM_PRIME_2 descriptor: refused (invalid parameter)
+  ok:   fd -1: refused (invalid parameter)
+  ok:   a fd that is not a dma-buf (memfd): refused (an unsupported memory type was supplied)
+  ok:   a read-only dma-buf: refused (an unsupported memory type was supplied)
+  ok:   DRM_PRIME_2 without a descriptor: refused (invalid parameter)
+  ok:   memory type USER_PTR: refused (an unsupported memory type was supplied)
+  ok:   memory type VA|DRM_PRIME_2 without a buffer: allocated by the driver
+  ok:   DRM_PRIME: two surfaces, one buffer: refused (invalid parameter)
+  ok:   DRM_PRIME: two different pitches: refused (invalid parameter)
+  ok:   DRM_PRIME: three planes: refused (invalid parameter)
+  ok:   DRM_PRIME: pixel format I420: refused (the requested RT Format is not supported)
+  ok:   DRM_PRIME: protected buffer: refused (an unsupported memory type was supplied)
+  ok:   DRM_PRIME: second of two buffers too small: refused (invalid parameter)
+  ok:   128 surfaces imported and destroyed twice after the refusals: nothing left behind
+PASS: 0 failures
+mpp[2494030]: mpp_buffer: mpp_buffer_service_deinit cleaning misc group
+ALL PASS
+--- driver log: import answers
+564
+52
+      1 [rk-vaapi pid=2494030 tid=2494030 t=62348710.706] CreateSurfaces: import refused: the buffer has 4096 bytes, the picture needs 399872
+      1 [rk-vaapi pid=2494030 tid=2494030 t=62348710.681] CreateSurfaces2: import refused (surface 1 of 1): protected or tiled buffer (flags 0x80000000)
+      1 [rk-vaapi pid=2494030 tid=2494030 t=62348710.669] CreateSurfaces2: import refused (surface 1 of 1): pixel format 0x30323449 is neither NV12 nor P010
+      1 [rk-vaapi pid=2494030 tid=2494030 t=62348710.661] CreateSurfaces2: import refused (surface 1 of 1): 3 planes, 1 buffers for surface 1
+      1 [rk-vaapi pid=2494030 tid=2494030 t=62348710.653] CreateSurfaces2: import refused (surface 1 of 1): luma offset 0, pitches 704 / 1408 (luma at 0 and one pitch are
+      1 [rk-vaapi pid=2494030 tid=2494030 t=62348710.645] CreateSurfaces2: import refused (surface 2 of 2): 2 planes, 1 buffers for surface 2
+      1 [rk-vaapi pid=2494030 tid=2494030 t=62348710.514] CreateSurfaces2: import refused: no external buffer descriptor, 1 surfaces
+      1 [rk-vaapi pid=2494030 tid=2494030 t=62348710.498] CreateSurfaces: import refused: fd 13 is not open for writing, the decoder could not fill it

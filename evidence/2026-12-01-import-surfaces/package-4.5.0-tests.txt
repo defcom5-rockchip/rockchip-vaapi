@@ -1,0 +1,271 @@
+== installed: 4.5.0-1, package sha256 c38258026413fc98…
+== tests/va-import-surfaces.sh against the installed driver
+== build in <board-dir>/rel-4.5.0/final2/vatest.7Xen/out
+== descriptor checks
+PASS: 67 of 67 cases as expected
+== clips
+-rw-rw-r-- 1 plaid plaid 143024 Dec  1 <time> <board-dir>/rel-4.5.0/final2/vatest.7Xen/out/a-vp9.ivf
+-rw-rw-r-- 1 plaid plaid 137879 Dec  1 <time> <board-dir>/rel-4.5.0/final2/vatest.7Xen/out/a10-vp9.ivf
+-rw-rw-r-- 1 plaid plaid 259417 Dec  1 <time> <board-dir>/rel-4.5.0/final2/vatest.7Xen/out/b-vp8.ivf
+-rw-rw-r-- 1 plaid plaid 147685 Dec  1 <time> <board-dir>/rel-4.5.0/final2/vatest.7Xen/out/b10-vp9.ivf
+== 8-bit: VP9, then VP8 over the same client buffers
+clip <board-dir>/rel-4.5.0/final2/vatest.7Xen/out/a-vp9.ivf: VP90 1920x1080 8-bit, 8 frames used
+clip <board-dir>/rel-4.5.0/final2/vatest.7Xen/out/b-vp8.ivf: VP80 1920x1080 8-bit, 8 frames used
+libva info: VA-API version 1.23.0
+libva info: User environment variable requested driver 'rockchip'
+libva info: Trying to open /usr/lib/aarch64-linux-gnu/dri/rockchip_drv_video.so
+libva info: Found init function __vaDriverInit_1_20
+libva info: va_openDriver() returns 0
+VA 1.23 on /dev/dri/renderD128: Rockchip MPP VA-API Driver 4.5.0 Number Nine "Pepper Pro" (defcom5)
+== reference: <board-dir>/rel-4.5.0/final2/vatest.7Xen/out/a-vp9.ivf and <board-dir>/rel-4.5.0/final2/vatest.7Xen/out/b-vp8.ivf on ordinary surfaces
+mpp[27125]: mpp_info: mpp version: unknown mpp version for missing VCS info
+mpp[27125]: mpp: deprecated block control, use timeout control instead
+mpp[27125]: mpp_dec: mpp_dec use internal frame buffer group
+mpp[27125]: mpp_info: mpp version: unknown mpp version for missing VCS info
+mpp[27125]: mpp: deprecated block control, use timeout control instead
+mpp[27125]: mpp_dec: mpp_dec use internal frame buffer group
+  ok:   8 reference pictures per clip
+== import: <board-dir>/rel-4.5.0/final2/vatest.7Xen/out/a-vp9.ivf into 8 surfaces made from client dma-bufs (DRM_PRIME_2, pitch 1984, chroma at row 1104, heap /dev/dma_heap/system-uncached)
+  ok:   every imported surface exports the client's own dma-buf with the client's layout
+mpp[27125]: mpp_info: mpp version: unknown mpp version for missing VCS info
+mpp[27125]: mpp: deprecated block control, use timeout control instead
+mpp[27125]: mpp_dec: mpp_dec use internal frame buffer group
+  ok:   all 8 pictures are in the client's buffers, identical to the reference
+  ok:   the padding of the client's layout is untouched
+== re-create: surfaces destroyed, the same buffers imported again (DRM_PRIME), fds closed, <board-dir>/rel-4.5.0/final2/vatest.7Xen/out/b-vp8.ivf decoded
+  ok:   with the client's descriptors closed, every surface still exports its buffer: the driver holds its own
+mpp[27125]: mpp_info: mpp version: unknown mpp version for missing VCS info
+mpp[27125]: mpp: deprecated block control, use timeout control instead
+mpp[27125]: mpp_dec: mpp_dec use internal frame buffer group
+  ok:   all 8 client buffers now hold the second clip
+  ok:   the padding is untouched after the second decoder too
+  ok:   surfaces destroyed: the client's buffers are still mapped and hold what they held
+== pool: driver-allocated surfaces exported, <board-dir>/rel-4.5.0/final2/vatest.7Xen/out/a-vp9.ivf decoded; destroyed, the exports imported again, <board-dir>/rel-4.5.0/final2/vatest.7Xen/out/b-vp8.ivf decoded
+  the driver lays a 1920x1080 surface out with pitch 1920 and 1088 rows before the chroma plane
+mpp[27125]: mpp_info: mpp version: unknown mpp version for missing VCS info
+mpp[27125]: mpp: deprecated block control, use timeout control instead
+mpp[27125]: mpp_dec: mpp_dec use internal frame buffer group
+  ok:   the 8 exported buffers show the first clip
+mpp[27125]: mpp_info: mpp version: unknown mpp version for missing VCS info
+mpp[27125]: mpp: deprecated block control, use timeout control instead
+mpp[27125]: mpp_dec: mpp_dec use internal frame buffer group
+  ok:   the 7 re-imported buffers now show the second clip
+  ok:   the driver-allocated surface in the same context shows its picture too
+== crop: a 1920x540 surface whose buffer states 270 chroma rows, and the 1920x1080 pictures of <board-dir>/rel-4.5.0/final2/vatest.7Xen/out/a-vp9.ivf
+mpp[27125]: mpp_info: mpp version: unknown mpp version for missing VCS info
+mpp[27125]: mpp: deprecated block control, use timeout control instead
+mpp[27125]: mpp_dec: mpp_dec use internal frame buffer group
+  ok:   the top 540 rows of the picture are in the buffer
+  ok:   nothing was written below row 540 or past the 2726016 bytes the descriptor states
+== depth: a 1920x540 P010 surface and the 8-bit pictures of <board-dir>/rel-4.5.0/final2/vatest.7Xen/out/a-vp9.ivf
+mpp[27125]: mpp_info: mpp version: unknown mpp version for missing VCS info
+mpp[27125]: mpp: deprecated block control, use timeout control instead
+  ok:   announced depth: vaEndPicture refuses the picture (the requested RT Format is not supported)
+  ok:   announced depth: vaSyncSurface reports an error (internal decoding error)
+  ok:   announced depth: not one byte of the client's buffer was written
+  ok:   announced depth: the surface still describes itself as 1920x540 with the client's layout
+mpp[27125]: mpp_info: mpp version: unknown mpp version for missing VCS info
+mpp[27125]: mpp: deprecated block control, use timeout control instead
+mpp[27125]: mpp_dec: mpp_dec use internal frame buffer group
+  ok:   unannounced depth: vaSyncSurface reports an error (internal decoding error)
+  ok:   unannounced depth: not one byte of the client's buffer was written
+  ok:   unannounced depth: the surface still describes itself as 1920x540 with the client's layout
+== no sync: imported surfaces, one exported again after a second decode, the next read without vaSyncSurface
+mpp[27125]: mpp_info: mpp version: unknown mpp version for missing VCS info
+mpp[27125]: mpp: deprecated block control, use timeout control instead
+mpp[27125]: mpp_dec: mpp_dec use internal frame buffer group
+  ok:   without a sync, the picture is in the client's buffer as soon as the surface is ready
+  ok:   and the surface exports the client's buffer, not the decoder's
+== pending: decoder and surfaces destroyed while pictures are still being decoded, three times
+mpp[27125]: mpp_info: mpp version: unknown mpp version for missing VCS info
+mpp[27125]: mpp: deprecated block control, use timeout control instead
+mpp[27125]: mpp_dec: mpp_dec use internal frame buffer group
+mpp[27125]: mpp_info: mpp version: unknown mpp version for missing VCS info
+mpp[27125]: mpp: deprecated block control, use timeout control instead
+mpp[27125]: mpp_dec: mpp_dec use internal frame buffer group
+mpp[27125]: mpp_info: mpp version: unknown mpp version for missing VCS info
+mpp[27125]: mpp: deprecated block control, use timeout control instead
+mpp[27125]: mpp_dec: mpp_dec use internal frame buffer group
+  ok:   torn down three times with pictures pending; 14 descriptors open before and after
+== id reuse: a finished surface kept past its decoder, the next decoder created, the old surface used
+mpp[27125]: mpp_info: mpp version: unknown mpp version for missing VCS info
+mpp[27125]: mpp: deprecated block control, use timeout control instead
+mpp[27125]: mpp_dec: mpp_dec use internal frame buffer group
+mpp[27125]: mpp_info: mpp version: unknown mpp version for missing VCS info
+mpp[27125]: mpp: deprecated block control, use timeout control instead
+  ok:   the old surface syncs at once (0 ms) and exports its buffer while the new decoder exists
+mpp[27125]: mpp_dec: mpp_dec use internal frame buffer group
+  ok:   the new decoder's picture is in its buffer and the old surface's buffer is unchanged
+== rejects: descriptions the driver cannot honour (640x368 NV12, heap /dev/dma_heap/system-uncached)
+  ok:   a correct DRM_PRIME_2 import is accepted
+  ok:   a correct DRM_PRIME import is accepted
+  ok:   fourcc YV12: refused (the requested RT Format is not supported)
+  ok:   NV12 with an XR24 layer: refused (the requested RT Format is not supported)
+  ok:   a non-linear format modifier: refused (an unsupported memory type was supplied)
+  ok:   planes in two objects: refused (invalid parameter)
+  ok:   three layers: refused (invalid parameter)
+  ok:   a pitch narrower than the picture: refused (invalid parameter)
+  ok:   two different pitches: refused (invalid parameter)
+  ok:   a chroma offset that is not whole rows: refused (invalid parameter)
+  ok:   chroma starting inside the luma rows: refused (invalid parameter)
+  ok:   luma not at offset 0: refused (invalid parameter)
+  ok:   a stated size too small for the picture: refused (invalid parameter)
+  ok:   a buffer too small for the picture (size not stated): refused (invalid parameter)
+  ok:   a buffer smaller than its description says: refused (invalid parameter)
+  ok:   two surfaces from one DRM_PRIME_2 descriptor: refused (invalid parameter)
+  ok:   fd -1: refused (invalid parameter)
+  ok:   a fd that is not a dma-buf (memfd): refused (an unsupported memory type was supplied)
+  ok:   a read-only dma-buf: refused (an unsupported memory type was supplied)
+  ok:   DRM_PRIME_2 without a descriptor: refused (invalid parameter)
+  ok:   memory type USER_PTR: refused (an unsupported memory type was supplied)
+  ok:   RT format YUV420_10 with an NV12 buffer: refused (the requested RT Format is not supported)
+  ok:   a P010 pixel format attribute with an NV12 buffer: refused (the requested RT Format is not supported)
+  ok:   a descriptor that states a narrower buffer than the surface: refused (invalid parameter)
+  ok:   a memory type attribute that is not an integer: refused (invalid parameter)
+  ok:   a descriptor attribute that is not a pointer: refused (invalid parameter)
+  ok:   memory type VA|DRM_PRIME_2 without a buffer: allocated by the driver
+  ok:   DRM_PRIME: two surfaces, one buffer: refused (invalid parameter)
+  ok:   DRM_PRIME: two different pitches: refused (invalid parameter)
+  ok:   DRM_PRIME: three planes: refused (invalid parameter)
+  ok:   DRM_PRIME: pixel format I420: refused (the requested RT Format is not supported)
+  ok:   DRM_PRIME: protected buffer: refused (an unsupported memory type was supplied)
+  ok:   DRM_PRIME: second of two buffers too small: refused (invalid parameter)
+  ok:   128 surfaces imported and destroyed twice after the refusals: no surface slot left behind
+  ok:   14 descriptors open before the refusals and after them: none left behind
+PASS: 0 failures
+mpp[27125]: mpp_buffer: mpp_buffer_service_deinit cleaning misc group
+== 10-bit: two VP9 profile 2 clips (P010 surfaces; the NV15 -> P010 conversion writes the client's buffers)
+clip <board-dir>/rel-4.5.0/final2/vatest.7Xen/out/a10-vp9.ivf: VP90 1920x1080 10-bit, 8 frames used
+clip <board-dir>/rel-4.5.0/final2/vatest.7Xen/out/b10-vp9.ivf: VP90 1920x1080 10-bit, 8 frames used
+libva info: VA-API version 1.23.0
+libva info: User environment variable requested driver 'rockchip'
+libva info: Trying to open /usr/lib/aarch64-linux-gnu/dri/rockchip_drv_video.so
+libva info: Found init function __vaDriverInit_1_20
+libva info: va_openDriver() returns 0
+VA 1.23 on /dev/dri/renderD128: Rockchip MPP VA-API Driver 4.5.0 Number Nine "Pepper Pro" (defcom5)
+== reference: <board-dir>/rel-4.5.0/final2/vatest.7Xen/out/a10-vp9.ivf and <board-dir>/rel-4.5.0/final2/vatest.7Xen/out/b10-vp9.ivf on ordinary surfaces
+mpp[27173]: mpp_info: mpp version: unknown mpp version for missing VCS info
+mpp[27173]: mpp: deprecated block control, use timeout control instead
+mpp[27173]: mpp_dec: mpp_dec use internal frame buffer group
+current rga_api version 1.10.6_[3]. The called RockchipRga API is deprecated and will be removed in a future release, currently using the legacy API for compatibility. Please refer to the latest IM2D API documentation to update your implementation.
+mpp[27173]: mpp_info: mpp version: unknown mpp version for missing VCS info
+mpp[27173]: mpp: deprecated block control, use timeout control instead
+mpp[27173]: mpp_dec: mpp_dec use internal frame buffer group
+  ok:   8 reference pictures per clip
+== import: <board-dir>/rel-4.5.0/final2/vatest.7Xen/out/a10-vp9.ivf into 8 surfaces made from client dma-bufs (DRM_PRIME_2, pitch 3968, chroma at row 1104, heap /dev/dma_heap/system-uncached)
+  ok:   every imported surface exports the client's own dma-buf with the client's layout
+mpp[27173]: mpp_info: mpp version: unknown mpp version for missing VCS info
+mpp[27173]: mpp: deprecated block control, use timeout control instead
+mpp[27173]: mpp_dec: mpp_dec use internal frame buffer group
+  ok:   all 8 pictures are in the client's buffers, identical to the reference
+  ok:   the padding of the client's layout is untouched
+== re-create: surfaces destroyed, the same buffers imported again (DRM_PRIME), fds closed, <board-dir>/rel-4.5.0/final2/vatest.7Xen/out/b10-vp9.ivf decoded
+  ok:   with the client's descriptors closed, every surface still exports its buffer: the driver holds its own
+mpp[27173]: mpp_info: mpp version: unknown mpp version for missing VCS info
+mpp[27173]: mpp: deprecated block control, use timeout control instead
+mpp[27173]: mpp_dec: mpp_dec use internal frame buffer group
+  ok:   all 8 client buffers now hold the second clip
+  ok:   the padding is untouched after the second decoder too
+  ok:   surfaces destroyed: the client's buffers are still mapped and hold what they held
+== pool: driver-allocated surfaces exported, <board-dir>/rel-4.5.0/final2/vatest.7Xen/out/a10-vp9.ivf decoded; destroyed, the exports imported again, <board-dir>/rel-4.5.0/final2/vatest.7Xen/out/b10-vp9.ivf decoded
+  the driver lays a 1920x1080 surface out with pitch 3840 and 1088 rows before the chroma plane
+mpp[27173]: mpp_info: mpp version: unknown mpp version for missing VCS info
+mpp[27173]: mpp: deprecated block control, use timeout control instead
+mpp[27173]: mpp_dec: mpp_dec use internal frame buffer group
+  ok:   the 8 exported buffers show the first clip
+mpp[27173]: mpp_info: mpp version: unknown mpp version for missing VCS info
+mpp[27173]: mpp: deprecated block control, use timeout control instead
+mpp[27173]: mpp_dec: mpp_dec use internal frame buffer group
+  ok:   the 7 re-imported buffers now show the second clip
+  ok:   the driver-allocated surface in the same context shows its picture too
+== crop: a 1920x540 surface whose buffer states 270 chroma rows, and the 1920x1080 pictures of <board-dir>/rel-4.5.0/final2/vatest.7Xen/out/a10-vp9.ivf
+mpp[27173]: mpp_info: mpp version: unknown mpp version for missing VCS info
+mpp[27173]: mpp: deprecated block control, use timeout control instead
+mpp[27173]: mpp_dec: mpp_dec use internal frame buffer group
+  ok:   the top 540 rows of the picture are in the buffer
+  ok:   nothing was written below row 540 or past the 5452032 bytes the descriptor states
+== depth: a 1920x540 NV12 surface and the 10-bit pictures of <board-dir>/rel-4.5.0/final2/vatest.7Xen/out/a10-vp9.ivf
+mpp[27173]: mpp_info: mpp version: unknown mpp version for missing VCS info
+mpp[27173]: mpp: deprecated block control, use timeout control instead
+  ok:   announced depth: vaEndPicture refuses the picture (the requested RT Format is not supported)
+  ok:   announced depth: vaSyncSurface reports an error (internal decoding error)
+  ok:   announced depth: not one byte of the client's buffer was written
+  ok:   announced depth: the surface still describes itself as 1920x540 with the client's layout
+mpp[27173]: mpp_info: mpp version: unknown mpp version for missing VCS info
+mpp[27173]: mpp: deprecated block control, use timeout control instead
+mpp[27173]: mpp_dec: mpp_dec use internal frame buffer group
+  ok:   unannounced depth: vaSyncSurface reports an error (internal decoding error)
+  ok:   unannounced depth: not one byte of the client's buffer was written
+  ok:   unannounced depth: the surface still describes itself as 1920x540 with the client's layout
+== no sync: imported surfaces, one exported again after a second decode, the next read without vaSyncSurface
+mpp[27173]: mpp_info: mpp version: unknown mpp version for missing VCS info
+mpp[27173]: mpp: deprecated block control, use timeout control instead
+mpp[27173]: mpp_dec: mpp_dec use internal frame buffer group
+  ok:   without a sync, the picture is in the client's buffer as soon as the surface is ready
+  ok:   and the surface exports the client's buffer, not the decoder's
+== pending: decoder and surfaces destroyed while pictures are still being decoded, three times
+mpp[27173]: mpp_info: mpp version: unknown mpp version for missing VCS info
+mpp[27173]: mpp: deprecated block control, use timeout control instead
+mpp[27173]: mpp_dec: mpp_dec use internal frame buffer group
+mpp[27173]: mpp_info: mpp version: unknown mpp version for missing VCS info
+mpp[27173]: mpp: deprecated block control, use timeout control instead
+mpp[27173]: mpp_dec: mpp_dec use internal frame buffer group
+mpp[27173]: mpp_info: mpp version: unknown mpp version for missing VCS info
+mpp[27173]: mpp: deprecated block control, use timeout control instead
+mpp[27173]: mpp_dec: task no send to hal que must clr current frame hal status
+  ok:   torn down three times with pictures pending; 15 descriptors open before and after
+== id reuse: a finished surface kept past its decoder, the next decoder created, the old surface used
+mpp[27173]: mpp_info: mpp version: unknown mpp version for missing VCS info
+mpp[27173]: mpp: deprecated block control, use timeout control instead
+mpp[27173]: mpp_dec: mpp_dec use internal frame buffer group
+mpp[27173]: mpp_info: mpp version: unknown mpp version for missing VCS info
+mpp[27173]: mpp: deprecated block control, use timeout control instead
+  ok:   the old surface syncs at once (0 ms) and exports its buffer while the new decoder exists
+mpp[27173]: mpp_dec: mpp_dec use internal frame buffer group
+  ok:   the new decoder's picture is in its buffer and the old surface's buffer is unchanged
+== rejects: descriptions the driver cannot honour (640x368 NV12, heap /dev/dma_heap/system-uncached)
+  ok:   a correct DRM_PRIME_2 import is accepted
+  ok:   a correct DRM_PRIME import is accepted
+  ok:   fourcc YV12: refused (the requested RT Format is not supported)
+  ok:   NV12 with an XR24 layer: refused (the requested RT Format is not supported)
+  ok:   a non-linear format modifier: refused (an unsupported memory type was supplied)
+  ok:   planes in two objects: refused (invalid parameter)
+  ok:   three layers: refused (invalid parameter)
+  ok:   a pitch narrower than the picture: refused (invalid parameter)
+  ok:   two different pitches: refused (invalid parameter)
+  ok:   a chroma offset that is not whole rows: refused (invalid parameter)
+  ok:   chroma starting inside the luma rows: refused (invalid parameter)
+  ok:   luma not at offset 0: refused (invalid parameter)
+  ok:   a stated size too small for the picture: refused (invalid parameter)
+  ok:   a buffer too small for the picture (size not stated): refused (invalid parameter)
+  ok:   a buffer smaller than its description says: refused (invalid parameter)
+  ok:   two surfaces from one DRM_PRIME_2 descriptor: refused (invalid parameter)
+  ok:   fd -1: refused (invalid parameter)
+  ok:   a fd that is not a dma-buf (memfd): refused (an unsupported memory type was supplied)
+  ok:   a read-only dma-buf: refused (an unsupported memory type was supplied)
+  ok:   DRM_PRIME_2 without a descriptor: refused (invalid parameter)
+  ok:   memory type USER_PTR: refused (an unsupported memory type was supplied)
+  ok:   RT format YUV420_10 with an NV12 buffer: refused (the requested RT Format is not supported)
+  ok:   a P010 pixel format attribute with an NV12 buffer: refused (the requested RT Format is not supported)
+  ok:   a descriptor that states a narrower buffer than the surface: refused (invalid parameter)
+  ok:   a memory type attribute that is not an integer: refused (invalid parameter)
+  ok:   a descriptor attribute that is not a pointer: refused (invalid parameter)
+  ok:   memory type VA|DRM_PRIME_2 without a buffer: allocated by the driver
+  ok:   DRM_PRIME: two surfaces, one buffer: refused (invalid parameter)
+  ok:   DRM_PRIME: two different pitches: refused (invalid parameter)
+  ok:   DRM_PRIME: three planes: refused (invalid parameter)
+  ok:   DRM_PRIME: pixel format I420: refused (the requested RT Format is not supported)
+  ok:   DRM_PRIME: protected buffer: refused (an unsupported memory type was supplied)
+  ok:   DRM_PRIME: second of two buffers too small: refused (invalid parameter)
+  ok:   128 surfaces imported and destroyed twice after the refusals: no surface slot left behind
+  ok:   15 descriptors open before the refusals and after them: none left behind
+PASS: 0 failures
+mpp[27173]: mpp_buffer: mpp_buffer_service_deinit cleaning misc group
+ALL PASS
+exit 0
+== hardware vs software decode (ffmpeg framemd5)
+vainfo: Driver version: Rockchip MPP VA-API Driver 4.5.0 Number Nine "Pepper Pro" (defcom5)
+hdr-vp9p2-20s.mkv [yuv420p10le]: 1200 of 1200 frames bit-identical (hardware vs software); hw errors: 0
+film-vp9-20s.mkv [yuv420p]: 511 of 511 frames bit-identical (hardware vs software); hw errors: 0
+tos-hevc10-20s.mkv [yuv420p10le]: 654 of 654 frames bit-identical (hardware vs software); hw errors: 0
+exit 0

@@ -51,6 +51,7 @@ Rockchip RK3588 SoC.
 rockchip-vaapi/
 ├── src/
 │   ├── rockchip_drv_video.c   # Main driver: full VA-API vtable
+│   ├── import.c / import.h    # Imported surfaces: reading and checking the client's dma-buf description
 │   ├── h264.c                 # H.264 SPS/PPS Annex B reconstruction
 │   ├── h264.h
 │   ├── hevc.c / hevc.h        # HEVC VPS/SPS/PPS reconstruction
@@ -229,6 +230,44 @@ attrs[2].value.value.i = 7680;
 attrs[3].type  = VASurfaceAttribMaxHeight;
 attrs[3].value.value.i = 4320;
 ```
+
+### Imported surfaces: the same thing the other way round
+
+`vaCreateSurfaces` can also be handed a dma-buf the client already owns: `VASurfaceAttribMemoryType` set to
+`VA_SURFACE_ATTRIB_MEM_TYPE_DRM_PRIME_2` (a `VADRMPRIMESurfaceDescriptor`) or `VA_SURFACE_ATTRIB_MEM_TYPE_DRM_PRIME`
+(a `VASurfaceAttribExternalBuffers`), with the descriptor in `VASurfaceAttribExternalBufferDescriptor`. The surface
+must then **be** that buffer. Chromium does this when it re-initialises a decoder without a change of frame format: it
+keeps its frame pool and imports every pooled dma-buf as a new surface. Up to 4.0.0 the driver ignored both attributes,
+returned success and decoded into a private buffer; the client showed its own, stale buffer (KI-23).
+
+How it is done (`rk_CreateSurfaces2`, `surface_import`, `src/import.c`):
+
+- `src/import.c` reads either descriptor into pitch, chroma offset and stated size and decides whether the decode copy
+  can write that layout. Pure functions, no fd and no MPP, tested by `tests/import-desc-test.c` on any machine.
+- `surface_import` takes two references of its own on the buffer — `prime_fd` (a dup) and an MPP import as `priv_buf`
+  (MPP dups the fd again and maps it) — and never keeps or closes the client's fd. It refuses a fd that is no dma-buf,
+  is read-only (MPP would map it read-only and the copy would fault), cannot be mapped, or is smaller than the picture
+  needs; the real size comes from `lseek(fd, 0, SEEK_END)`.
+- `hstride`/`vstride` are the client's (pitch in samples, chroma offset / pitch), so `rk_copy_into_surface`, which
+  re-strides every picture into the surface's own layout anyway, writes straight into the client's buffer — 8-bit and
+  the NV15 -> P010 repack alike, RGA when the pitch suits it. `imp_rows` crops a picture taller than the buffer has
+  chroma rows for. The CPU write is bracketed with `DMA_BUF_IOCTL_SYNC`.
+- `imported` switches zero-copy and `surface_grow` off for the surface; `pre_exported` is set, which is what makes
+  BeginPicture classify the decoder as an importer for the AV1 start window and pacing.
+- Anything that cannot be honoured returns a VA error: never a private buffer in place of the client's.
+- Two things are not known at creation. A picture taller than the buffer is cropped (`imp_rows`). A picture of the
+  other bit depth is never written into the client's buffer: `vaEndPicture` refuses it where the client's parameters
+  name the depth (`picture_is_10bit`, and the AV1 check in `do_av1_decode_locked`, which also looks at the film-grain
+  display surface); if the stream turns out other than announced the copy refuses, the surface is marked
+  `decode_failed` and `vaSyncSurface` returns `VA_STATUS_ERROR_DECODING_ERROR`. The surface keeps the size and depth
+  it was created with.
+- The import needs an MPP whose allocators import a dma-buf by duplicating the fd and map it on demand; the dma-heap
+  and DRM allocators of MPP 1.5.0 (`a8b19653`) both do.
+
+Checks: `tests/import-desc-test.c` (no hardware) and `tests/va-import-surfaces.c` / `.sh` (on the board: decode into
+client dma-bufs, re-create a decoder of another codec over the same buffers, the Chromium sequence over the driver's
+own exports, the crop and depth guards, reads without a sync, teardown with pictures pending, the refusals with a
+count of open descriptors). AV1 is not in the automated test; the YouTube VP9 to AV1 switch in Chromium is its check.
 
 ---
 

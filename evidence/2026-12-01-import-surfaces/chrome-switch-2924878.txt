@@ -1,0 +1,17 @@
+--- transitions since <time> (chrome lines)
+t+0s n25=24 n16=0 av1d=0 rk=21+20 VP9
+t+2s n25=25 n16=0 av1d=0 rk=50+51 VP9
+t+22s n25=24 n16=6 av1d=5 rk=43+44 VP9
+t+23s n25=24 n16=9 av1d=103 rk=0+0 AV1
+t+25s n25=24 n16=10 av1d=100 rk=0+0 AV1
+t+26s n25=25 n16=10 av1d=101 rk=0+0 AV1
+--- driver log (29698 lines)
+imported: 24  placeholder: 40  refused: 0  n_attribs=2: 24
+configs:       2 CreateConfig: profile=18       2 CreateConfig: profile=21       2 CreateConfig: profile=32       2 CreateConfig: profile=19       1 CreateConfig: profile=32 
+error-like lines: 0
+max n25 with chrome since <time>: 25
+t+63s shot-1.png 6347778
+t+66s shot-2.png 6416042
+t+68s shot-3.png 6405963
+t+70s shot-4.png 6417240
+t+72s shot-5.png 6445011

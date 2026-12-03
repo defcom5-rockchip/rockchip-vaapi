@@ -1,0 +1,11 @@
+t+0s browser=chromium driver=<build-dir>/dri extra='' url=https://www.youtube.com/watch?v=enYt0JR6kwo&t=0s out=<run-dir>
+t+13s try 1: started on VP9 (rkvdec 419 in 4 s); waiting up to 100 s for the switch to AV1
+t+33s try 1: SWITCH seen. vmon: t+32s 25 10 80 1323 90 0 0 chromium:2532322,
+t+49s after 5 screenshots. vmon: t+48s 25 10 80 1323 101 0 0 chromium:2532322,
+################ RESULT: switched
+driver log: 19855 lines; loaded from: 
+imported from client fd: 25   placeholder: 26   import refused: 0   n_attribs=2 requests: 25
+configs:       2 CreateConfig: profile=17       2 CreateConfig: profile=18       2 CreateConfig: profile=21       2 CreateConfig: profile=32       1 CreateConfig: profile=19       1 CreateConfig: profile=32 
+driver error-like lines: 0
+max n25 while chromium held the decoder in this run: 26
+out: <run-dir>   (the browser is left running)

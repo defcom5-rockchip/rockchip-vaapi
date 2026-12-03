@@ -1,0 +1,42 @@
+== vainfo: Driver version: Rockchip MPP VA-API Driver 4.5.0 Number Nine "Pepper Pro" (defcom5)
+== tests from: vatest.Q5j2 (rockchip-vaapi (4.5.0-1) resolute; urgency=medium)
+== 1. va-export-before-decode
+libva info: VA-API version 1.23.0
+libva info: User environment variable requested driver 'rockchip'
+libva info: Trying to open /usr/lib/aarch64-linux-gnu/dri/rockchip_drv_video.so
+libva info: Found init function __vaDriverInit_1_20
+libva info: va_openDriver() returns 0
+VA 1.23 on /dev/dri/renderD128: Rockchip MPP VA-API Driver 4.5.0 Number Nine "Pepper Pro" (defcom5)
+8-bit  RT=0x1   (no fourcc)        fourcc=NV12 layers=2  L0=R8   pitch=1920  L1=GR88 off=2088960 pitch=1920  size=3133440
+10-bit RT=0x100 (no fourcc, Chrome) fourcc=P010 layers=2  L0=R16  pitch=3840  L1=GR32 off=4177920 pitch=3840  size=6266880
+10-bit RT=0x100 + P010 (mpv/ffmpeg) fourcc=P010 layers=2  L0=R16  pitch=3840  L1=GR32 off=4177920 pitch=3840  size=6266880
+8-bit  RT=0x1   + NV12             fourcc=NV12 layers=2  L0=R8   pitch=1920  L1=GR88 off=2088960 pitch=1920  size=3133440
+exit 0
+== 2. multi-decode, ROUNDS=10, three clips in one process
+3 decoders, forced=1, 120 frames: 10 ok / 0 fail
+exit 0
+== 3. abandon-soak, MINUTES=10, screenless KWin
+t=30s files=10 dmabuf_fds=51
+t=60s files=20 dmabuf_fds=40
+t=90s files=29 dmabuf_fds=48
+t=120s files=39 dmabuf_fds=48
+t=151s files=49 dmabuf_fds=21
+t=181s files=58 dmabuf_fds=51
+t=211s files=68 dmabuf_fds=48
+t=241s files=77 dmabuf_fds=51
+t=271s files=87 dmabuf_fds=51
+t=301s files=97 dmabuf_fds=49
+t=331s files=106 dmabuf_fds=51
+t=361s files=116 dmabuf_fds=48
+t=391s files=126 dmabuf_fds=43
+t=421s files=135 dmabuf_fds=51
+t=451s files=145 dmabuf_fds=51
+t=481s files=155 dmabuf_fds=21
+t=511s files=164 dmabuf_fds=51
+t=541s files=174 dmabuf_fds=40
+t=571s files=183 dmabuf_fds=51
+t=602s files=193 dmabuf_fds=48
+samples=20 files=193 dmabuf_fds max=51 mean=45
+exit 0
+abandon path: mpp_init OK lines 193
+== done

@@ -39,6 +39,9 @@ Key features:
 - H.264 and HEVC parameter sets rebuilt per picture with the streams' scaling lists, H.264 field pictures and CAVLC
   multi-slice, the HEVC slice-header rewrite for SPS-level reference sets, the High 10 initial QP, and a safe AV1
   resolution change (v4.0.0 "Pepper Pro"): JVT-AVC_V1 111/135, JVT-FR-EXT 48/48 on the hardware, JCT-VC-HEVC_V1 141/147 bit-exact
+- Surfaces imported from a client's dma-buf (`DRM_PRIME`, `DRM_PRIME_2`) are honoured, so Chrome and Chromium no longer
+  freeze the picture at a mid-stream codec switch; a request the driver cannot honour is refused instead of getting a
+  private buffer (v4.5.0 "Pepper Pro", KI-23)
 - Compatible with Firefox 128+ (VA-API PDM path, RDD process)
 - Implements the full VA-API 1.20 vtable (`__vaDriverInit_1_20`)
 
@@ -46,13 +49,13 @@ Key features:
 
 | SoC | Board (tested) |
 |-----|---------------|
-| RK3588 | Orange Pi 5 Plus (forum tester, Armbian vendor kernel, earlier releases); Rock 5B (should work) |
-| RK3588S | Orange Pi 5B (tested, every number in this README); Orange Pi 5, Rock 5A / 5C (should work) |
+| RK3588 | Orange Pi 5 Plus (4.5.0: tested on Plaid Pi Plus 7.0, Mesa Panthor; earlier releases: a forum tester, Armbian vendor kernel); Rock 5B (should work) |
+| RK3588S | Orange Pi 5B (tested up to 4.0.0, every number in this README outside the 4.5.0 checks; 4.5.0 has not run on the 5B or with Arm's Mali driver); Orange Pi 5, Rock 5A / 5C (should work) |
 | RK3576 | Untested (its decoder has AV1, but this driver's AV1 path has only run on RK3588) |
 | RK356x | Untested; no AV1 decoder |
 
 Kernel: a Rockchip vendor (BSP) kernel with MPP — `/dev/mpp_service` must exist. Tested on Armbian's vendor branch
-(6.1.189-vendor-rk35xx); earlier releases also on ubuntu-rockchip 6.1.0-1027. Mainline kernels (Armbian current/edge)
+(6.1.189-vendor-rk35xx; 4.5.0 on 6.1.191-vendor-rk35xx); earlier releases also on ubuntu-rockchip 6.1.0-1027. Mainline kernels (Armbian current/edge)
 decode through V4L2 and have no MPP; this driver does not apply there.
 
 ## Supported codecs
@@ -107,7 +110,7 @@ the grain off for a decode (the player can then apply its own).
 AV1 needs MPP's `av1d` and the RK3588's AV1 decoder (RK356x has none); film grain depends on MPP (#974).
 Releases are named after Number Nine's Pepper boards, co-processor graphics cards of the late 1980s — this driver's
 whole job is handing video work to a co-processor. 3.0.0 was "Plaid Number Nine"; 3.5.0 was "Pepper SGT", after the
-board of that name (1987: a TMS34010 beside an Intel 82786, 1–4 MB, ISA); 4.0.0 is "Pepper Pro", after the series that
+board of that name (1987: a TMS34010 beside an Intel 82786, 1–4 MB, ISA); 4.0.0 and 4.5.0 are "Pepper Pro", after the series that
 followed it (Pepper Pro 1024, 1280 and 1600, 1988–1990, TMS34010; the 1024 shipped with 1.5–2 MB in ISA and MCA versions). The name is a tribute; this
 project is not affiliated with or endorsed by Number Nine or the successors to its assets.
 
@@ -195,10 +198,11 @@ internals, MPP integration details, and how to add support for new codecs.
 
 This fork's driver — the HEVC bitstream assembler, the AV1 path, the per-picture H.264/HEVC
 parameter sets and slice rewrites, the 10-bit export lanes, the profile advertisement and the
-test tooling, through release 4.0.0 — was designed and implemented with **Claude**, Anthropic's
-AI model: **Claude Opus 5.5** and **Claude Fable 5.1** in the current work, Opus 5 and Fable 5
-earlier, each credited per commit in the `Co-Authored-By` trailers. **defcom5-rockchip** set the
-design constraints, reviewed every change and ran all tests and measurements on real hardware:
+test tooling, through release 4.5.0 — was designed and implemented with **Claude**, Anthropic's
+AI model: **Claude Opus 5.5**, **Claude Fable 5.2** and **Claude Fable 5.1** in the current work, Opus 5
+and Fable 5 earlier, each credited per commit in the `Co-Authored-By` trailers. **defcom5-rockchip** set the
+design constraints, reviewed every change and ran the tests and measurements on real hardware (for 4.5.0,
+scripted runs that Claude drove over SSH on the maintainer's Orange Pi 5 Plus):
 the Fluster conformance suites and the release measurements on the Orange Pi 5B (RK3588S, Arm's
 Mali driver, libmali g24p0); the players (Firefox, Chromium, Chrome, mpv) on the 5B and, since
 the Plaid Pi 6.5 image, on the Orange Pi 5 Plus (RK3588) with Mesa Panthor. Each release's
@@ -232,10 +236,15 @@ This fork (`defcom5-rockchip/rockchip-vaapi`) builds on the base driver above, a
   HEVC slice-header rewrite with inline reference picture sets (`src/hevc.c`), and the AV1 surface growth/refusal on a
   resolution change; written by Claude (Fable 5.1) in pair sessions under the same division of work, every change
   measured on the Orange Pi 5B against Fluster and real players. Evidence in `evidence/2026-10-25-*/`.
+- **Imported surfaces (v4.5.0 "Pepper Pro")** — `src/import.c`, the import path in `rk_CreateSurfaces2`, the
+  bit-depth guards at `vaEndPicture` and `vaSyncSurface`, `tests/va-import-surfaces*` and `tests/import-desc-test.c`;
+  written by Claude (Fable 5.2) in pair sessions under the same division of work, the release by Claude (Opus 5.5).
+  Board runs on the Orange Pi 5 Plus in `evidence/2026-12-01-import-surfaces/`.
 
-These fork additions were developed with the assistance of **Claude (Opus 5.5, Fable 5.1, Fable 5 and Opus 5)** and were
+These fork additions were developed with the assistance of **Claude (Opus 5.5, Fable 5.2, Fable 5.1, Fable 5 and Opus 5)** and were
 reviewed, tested, and validated on real hardware — **Orange Pi 5B (RK3588S)**, Arm's Mali driver (libmali g24p0) and, earlier, panfork
-Mesa 23, Firefox 154 VA-API — by **defcom5-rockchip**. (The base-driver validation credit
+Mesa 23, Firefox 154 VA-API; for 4.5.0 the **Orange Pi 5 Plus (RK3588)** with Mesa Panthor — by **defcom5-rockchip** (for 4.5.0,
+scripted runs that Claude drove over SSH on the maintainer's board). (The base-driver validation credit
 above belongs to Eduardo García-Mádico Portabella; it does not cover these fork additions.)
 
 ## License and attribution
@@ -272,7 +281,7 @@ licenses and are not redistributed here.
 | **TruongSinh Tran-Nguyen** (`truongsinh`) | surface-stride fixes (upstream PR #2) |
 | **GStreamer project** (Intel / He Junyan, Georg Ottinger) | the AV1 bit writer and parser headers vendored in `src/av1/` |
 | **defcom5-rockchip** | fork maintainer: 10-bit zero-copy (GR1616 fix), Main10/High10/VP9 P2, Chrome created-depth export, Panthor/Panfrost libva names, the RGA3 NV15→P010 export lane, AV1 (v3.0.0), the H.264/HEVC conformance work (v4.0.0), the KI test ladder, releases — and the RK3588 kernel-side fixes that surfaced along the way (Armbian `linux-rockchip` PR #548) |
-| **Claude** (Anthropic) — Opus 5.5, Fable 5.1, Fable 5, Opus 5, Sonnet 4.6 | co-engineer on the fork, credited per commit in the `Co-Authored-By` trailers: root-cause work, patches, test tooling and the documentation |
+| **Claude** (Anthropic) — Opus 5.5, Fable 5.2, Fable 5.1, Fable 5, Opus 5, Sonnet 4.6 | co-engineer on the fork, credited per commit in the `Co-Authored-By` trailers: root-cause work, patches, test tooling and the documentation |
 | An Armbian forum tester (RK3588 Orange Pi 5 Plus / Armbian vendor kernel) | confirmed Chrome 10-bit HEVC and VP9 Profile 2 hardware playback with 2.1.5, measured the 2.2.0-rc1 RGA lane (97 → 1 dropped frames at 4K60 HDR), and reported the Panthor libva naming that became the shipped symlinks |
 | **nyanmisaka** (`ffmpeg-rockchip`, `jellyfin-ffmpeg`) | the RGA3 P010 recipe (`RK_FORMAT_YCbCr_420_SP_10B` + the 10-bit flags) the export lane follows, and the Rockchip lanes in Jellyfin's FFmpeg |
 

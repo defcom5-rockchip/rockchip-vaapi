@@ -4,7 +4,7 @@ Hardware-verified on Orange Pi 5B (RK3588S) unless noted. Reports from other
 RK3588/RK3588S boards are welcome — decode silicon is identical across the two,
 so behaviour should match.
 
-Current as of **v4.0.0** (2026-10-25).
+Current as of **v4.5.0** (2026-12-01).
 
 ---
 
@@ -416,7 +416,8 @@ https://github.com/defcom5-rockchip/mpp/releases/tag/pd35.
 
 ## KI-16: AV1 in Chrome/Chromium — a rare old frame mid-stream when the browser runs out of decoded pictures (v3.5.0)
 
-**Status:** open · same as 3.0.0 · start-up flicker fixed in 3.5.0
+**Status:** open · same as 3.0.0 · start-up flicker fixed in 3.5.0 · the mid-stream case measured on 4.5.0's import
+path 2026-12-02 (below); its fix is planned for the next version
 
 Chrome and Chromium never wait for a picture they decoded: they sync each surface once, when they import it, and
 composite its dma-buf whenever the picture is due; vaapi_wrapper.cc even notes that vaEndPicture "should not be
@@ -438,6 +439,26 @@ written it shows the surface's previous content (or green on a surface's first u
   frames. Next version: a dma-buf fence on each surface (Rockchip's Chromium patches report the Mali blob's implicit
   sync as unreliable, so this needs testing), or choosing MPP's reference slots in the driver so no picture is ever
   held. Firefox, mpv and FFmpeg wait on their pictures and are not affected.
+- **Measured on the import path (4.5.0, KI-23), 2026-12-02: not rare in demanding scenes.** Orange Pi 5 Plus (Plaid Pi
+  Plus 7.5 image, Mesa Panthor, MPP `+pd35`), Chrome 158, YouTube 4K60 AV1 8-bit. In every run that flickered YouTube
+  had started the video in VP9 or H.264 and then switched to AV1, the case in which Chromium imports its own buffers
+  and the driver copies each picture into them (KI-23); these runs had no driver log, and a stream without a codec
+  switch was not checked. A recorder that reads the composited screen's buffer at every screen update (page flip)
+  caught, in about 30 s of the test video's hardest scenes, 152 updates whose flashing band matched a picture shown
+  earlier (median 5 updates back, 90 % within 28, at most 169) while the rest was already the new picture, and 30 more
+  in another heavy scene of about 33 s. The match test is a band at least three times closer to an earlier picture than
+  to the previous one, on a 32×18 grid of sample points; 87 of the 152 matched exactly at those points. The band was
+  mostly the lower part of the picture, now and then all of it: the copy into Chrome's buffer runs from the top down,
+  and Chrome composited the buffer before it had finished. None in the calm scenes. Firefox, same scenes: none (under
+  the recorder it showed fewer screen updates, about 29 a second against Chrome's 52-59). The recorder's own load may
+  raise the rate; by eye the flicker is plainly visible without it, in Chrome and (by eye only) Chromium. With
+  `RKVA_PACE_START=all` the flicker was gone by eye in our test, but on the same stretches 12-25 % of the frames
+  dropped (up to 38 % in a 10-second stretch) where the default dropped 0-1 %; the hardest scene, which drops 21 % with
+  the default, dropped 39 %. There the AV1 decoder's interrupt rate was 56-62 a second with the default and 49-56 with
+  the setting, and in one of the two runs YouTube stalled to buffer (by eye). The October trade-off again, so the
+  default stays. The fix must keep the decoder running ahead and still stop the browser compositing an unfinished
+  copy: a write fence on the imported buffer that the compositor waits for (Mesa Panthor, KWin and the display
+  controller honour dma-buf fences), or a copy fast enough to land first.
 
 ---
 
@@ -587,6 +608,84 @@ log says so once. The same approach as the H.264 change (KI-17).
 
 Measured (Fluster, 2026-10-25, `evidence/2026-10-25-hevc-fluster/`): JCT-VC-HEVC_V1 128/147 → 141/147 on top of KI-5, no vector
 regressing, no decoder resets during the run. The remaining six are KI-5's hardware-limit and software-fail vectors.
+
+## KI-23: Chrome/Chromium — picture frozen after a codec switch at one resolution (surface import ignored) — FIXED in v4.5.0
+
+**Status:** fixed in v4.5.0 (2026-12-01) · **Severity:** was a frozen picture · found 2026-11-29 (Plaid Pi Plus 7.0, Orange Pi 5 Plus, Chromium 156) · v4.0.0 and every earlier version are affected
+
+**Symptom:** YouTube can start a 4K video in VP9 and move it to AV1 partway through (on our test video, about twenty
+seconds in), at the same resolution and bit depth. In Chrome and Chromium the picture then stops on the last moments of the VP9 stream, cycling through a few nearly identical
+old frames, while the sound plays on and the decoder runs at full rate. A reload helps only when the video then starts
+on AV1; left alone it cleared once after about 4.5 minutes, when the browser rebuilt its frame pool (by the code, at a
+change of resolution; the event itself was not seen). A run that starts on AV1 is fine, and so is Firefox across the
+same switch. While stuck, `/sys/kernel/debug/dma_buf/bufinfo` lists 50 buffers of 24,883,200 bytes instead of 26 (49 in
+one Chrome run): 25 attached to the GPU (the ones on screen) and 25 attached to nothing.
+
+**Root cause:** `vaCreateSurfaces` can be asked to make a surface out of a dma-buf the client already has
+(`VASurfaceAttribMemoryType` = `DRM_PRIME_2` or `DRM_PRIME`, plus a `VASurfaceAttribExternalBufferDescriptor`). The
+driver read only the pixel format from the attribute list, so it answered success and gave the surface a private
+buffer of its own. Chromium sends exactly that request when it re-initialises a decoder and its frame pool keeps its
+format (`VaapiVideoDecoder::Initialize` destroys every VA surface; `PlatformVideoFramePool::Initialize` keeps the
+frames when pixel format, coded size and visible size are unchanged; `VaapiVideoDecoder::CreateSurface` then calls
+`CreateVASurfaceForPixmap` for each pooled frame — with `DRM_PRIME` for a driver whose vendor string it does not
+know). The AV1 decoder then decoded into 25 private buffers nobody displayed and Chromium went on compositing the 25
+pooled dma-bufs with the last VP9 pictures in them. A change of resolution rebuilds the pool through the ordinary
+allocate-and-export path, which always worked.
+
+**Fix:** the import is implemented. An imported surface is the client's dma-buf: the decode copy writes the picture
+into it in the client's own layout (pitch and chroma offset from the descriptor; 8-bit rows as they are, 10-bit NV15
+repacked to P010 as for any surface), `vaExportSurfaceHandle` hands the same buffer back, and destroying the surface
+drops only the driver's own two references. Zero-copy never applies to such a surface, and a decoder created over
+imported surfaces is treated as an importer by the AV1 start window and pacing, like a decoder whose surfaces were
+exported before decoding (KI-16). A request that cannot be honoured now fails instead of getting a private buffer:
+a memory type other than VA, `DRM_PRIME`, `DRM_PRIME_2`; no descriptor; more than one surface from one `DRM_PRIME_2`
+descriptor; a fourcc other than NV12/P010; a non-linear modifier; protected memory; planes in several objects; luma not at offset 0, two pitches, or chroma not a whole number of rows down; a
+pitch narrower than the picture; a buffer too small; a `buffers[]` value that is no file descriptor; a fd that is no
+dma-buf, is read-only or cannot be mapped; a call that asks for a different bit depth from the buffer's, or a descriptor that states a smaller buffer than the surface;
+an attribute of the wrong value type. `vaQuerySurfaceAttributes` lists `DRM_PRIME` next to `DRM_PRIME_2`.
+
+Two things cannot be known when the surface is created and are handled when a picture arrives. A picture taller than
+the client's buffer has rows for is cropped to what fits. A picture whose bit depth differs from the buffer's is not
+written: `vaEndPicture` refuses it where the client's own parameters name the depth (H.264, HEVC, VP8, VP9 by profile, AV1),
+and where a stream's depth turns out different from what it announced, `vaSyncSurface` returns a decoding error and
+the buffer is left as it was. (An AV1 picture refused at `vaEndPicture` is not also reported at `vaSyncSurface`.)
+
+**Checked on a PC:** the descriptor checks, also under qemu (`tests/import-desc-test.c`, 67 cases); the whole surface
+path against a stand-in for MPP with real dma-bufs, where `tests/va-import-surfaces.c` fails on 4.0.0 ("7 still show
+the FIRST clip") and passes with the fix, 8- and 10-bit, and where ten deliberately broken drivers each fail it (one of them only in
+the 8-bit run, where zero-copy exists).
+
+**Checked on the board** (Orange Pi 5 Plus, Plaid Pi Plus 7.0, MPP `+pd35`, kernel 6.1.191; runs and logs in
+`evidence/2026-12-01-import-surfaces/`):
+- 2026-11-30, commit `9da27e5` (tested on a work branch), driver outside the system path (`LIBVA_DRIVERS_PATH`), Chromium's GPU sandbox
+  off: `tests/va-import-surfaces.sh` passes with the fix and fails on 4.0.0; five VP9 to AV1 switches in Chromium 156
+  gave 150 imports, none refused, the picture kept moving, the count of surface buffers went from 26 to 25 at each
+  switch and never to 50, and the AV1 start window completed in 722-796 ms.
+- 2026-11-30, commit `2924878` (the 4.5.0 code), GPU sandbox on: the VA test passes at 8 and 10 bits on MPP;
+  across the switch every import request was honoured (Chromium 156: 25, Chrome 158: 24), none refused, at most 26
+  buffers.
+- 2026-12-01, the installed package (4.5.0~rc1, then 4.5.0): `tests/va-import-surfaces.sh` passes all 120 checks;
+  hardware output equals ffmpeg's software decoder frame for frame on VP9 8-bit, VP9 profile 2 and HEVC Main 10;
+  Chromium 156 across the switch imported 24, none refused, no driver errors; Firefox 161 and mpv decode in hardware
+  as before (Firefox with two local VP9 files). Chrome 158 stayed on VP9 for 100 s in four sessions with the package,
+  so its switch was checked only with `2924878`. The older regression tests
+  pass on the installed 4.5.0: `tests/va-export-before-decode.c`, `tests/multi-decode.sh` (10 of 10 rounds, three
+  decoders in one process, every frame bit-identical to software) and `tests/abandon-soak.sh` (10 minutes, 193 decoders
+  opened and closed in one mpv process, dma-buf fds flat at 51 or fewer). With Mesa Panthor mpv keeps its first
+  decoder, so the early-abandon path that test was written for was not exercised.
+- 2026-12-02, the Plaid Pi Plus 7.5 release image (this package, Chrome's GPU sandbox on, no driver log): by eye, the
+  maintainer watched Chrome 158's picture keep moving through the VP9 to AV1 switch. Firefox 161 played the test video's
+  4K60 AV1 on the AV1 decoder (its interrupt rate was about 63 a second while it played), smooth by eye with no
+  recorder running. The same day's flicker in demanding AV1 scenes is KI-16. No logs of these checks are in the
+  evidence folder.
+
+**Not checked:** a long run in a browser; a 10-bit stream switching codec in a browser (YouTube sent the test title as
+8-bit in both codecs); Firefox across the YouTube switch; AV1 in the automated test (its clips are VP9 and VP8).
+
+**On 4.0.0:** update to 4.5.0. Otherwise ending the browser's GPU process (Chrome's Task Manager, Shift+Esc, "GPU
+Process", End process) clears it without closing the tab: Chrome starts a new one at once (seen once; the buffer count
+went back to 26). A reload helps when the video then starts on AV1. `RKVA_HIDE_AV1=1` in the browser's environment
+hides AV1 from it, which should keep YouTube on VP9 so that no switch happens (not tested).
 
 ## Reporting
 

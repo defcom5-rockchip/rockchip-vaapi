@@ -1,0 +1,33 @@
+exit=0
+== build in <build-dir>/test
+== descriptor checks
+PASS: 67 of 67 cases as expected
+== clips
+== 8-bit: VP9, then VP8 over the same client buffers
+== reference: <build-dir>/test/a-vp9.ivf and <build-dir>/test/b-vp8.ivf on ordinary surfaces
+== import: <build-dir>/test/a-vp9.ivf into 8 surfaces made from client dma-bufs (DRM_PRIME_2, pitch 1984, chroma at row 1104, heap /dev/dma_heap/system-uncached)
+== re-create: surfaces destroyed, the same buffers imported again (DRM_PRIME), fds closed, <build-dir>/test/b-vp8.ivf decoded
+== pool: driver-allocated surfaces exported, <build-dir>/test/a-vp9.ivf decoded; destroyed, the exports imported again, <build-dir>/test/b-vp8.ivf decoded
+== crop: a 1920x540 surface whose buffer states 270 chroma rows, and the 1920x1080 pictures of <build-dir>/test/a-vp9.ivf
+== depth: a 1920x540 P010 surface and the 8-bit pictures of <build-dir>/test/a-vp9.ivf
+== no sync: imported surfaces, one exported again after a second decode, the next read without vaSyncSurface
+== pending: decoder and surfaces destroyed while pictures are still being decoded, three times
+== id reuse: a finished surface kept past its decoder, the next decoder created, the old surface used
+== rejects: descriptions the driver cannot honour (640x368 NV12, heap /dev/dma_heap/system-uncached)
+PASS: 0 failures
+== 10-bit: two VP9 profile 2 clips (P010 surfaces; the NV15 -> P010 conversion writes the client's buffers)
+== reference: <build-dir>/test/a10-vp9.ivf and <build-dir>/test/b10-vp9.ivf on ordinary surfaces
+== import: <build-dir>/test/a10-vp9.ivf into 8 surfaces made from client dma-bufs (DRM_PRIME_2, pitch 3968, chroma at row 1104, heap /dev/dma_heap/system-uncached)
+== re-create: surfaces destroyed, the same buffers imported again (DRM_PRIME), fds closed, <build-dir>/test/b10-vp9.ivf decoded
+== pool: driver-allocated surfaces exported, <build-dir>/test/a10-vp9.ivf decoded; destroyed, the exports imported again, <build-dir>/test/b10-vp9.ivf decoded
+== crop: a 1920x540 surface whose buffer states 270 chroma rows, and the 1920x1080 pictures of <build-dir>/test/a10-vp9.ivf
+== depth: a 1920x540 NV12 surface and the 10-bit pictures of <build-dir>/test/a10-vp9.ivf
+== no sync: imported surfaces, one exported again after a second decode, the next read without vaSyncSurface
+== pending: decoder and surfaces destroyed while pictures are still being decoded, three times
+== id reuse: a finished surface kept past its decoder, the next decoder created, the old surface used
+== rejects: descriptions the driver cannot honour (640x368 NV12, heap /dev/dma_heap/system-uncached)
+PASS: 0 failures
+ALL PASS
+--- ok lines: 120  FAIL lines: 0
+--- driver log: imported 590, refused 54
+     54 copied=1      54 copied=4 0

@@ -1,0 +1,64 @@
+=== NEW: stages before the refusal list
+1:== build in <build-dir>/test
+2:== descriptor checks
+3:PASS: 58 of 58 cases as expected
+4:== clips
+5:-rw-rw-r-- 1 plaid plaid  72269 Nov 30 <time> <build-dir>/test/a-vp9.ivf
+6:-rw-rw-r-- 1 plaid plaid  69262 Nov 30 <time> <build-dir>/test/a10-vp9.ivf
+7:-rw-rw-r-- 1 plaid plaid 131520 Nov 30 <time> <build-dir>/test/b-vp8.ivf
+8:-rw-rw-r-- 1 plaid plaid  77099 Nov 30 <time> <build-dir>/test/b10-vp9.ivf
+9:== 8-bit: VP9, then VP8 over the same client buffers
+10:clip <build-dir>/test/a-vp9.ivf: VP90 1280x720 8-bit, 8 frames used
+11:clip <build-dir>/test/b-vp8.ivf: VP80 1280x720 8-bit, 8 frames used
+12:libva info: VA-API version 1.23.0
+13:libva info: User environment variable requested driver 'rockchip'
+14:libva info: Trying to open <build-dir>/dri/rockchip_drv_video.so
+15:libva info: Found init function __vaDriverInit_1_20
+16:libva info: va_openDriver() returns 0
+17:VA 1.23 on /dev/dri/renderD128: Rockchip MPP VA-API Driver 4.0.0 Number Nine "Pepper Pro" (defcom5)
+18:== reference: <build-dir>/test/a-vp9.ivf and <build-dir>/test/b-vp8.ivf on ordinary surfaces
+19:mpp[2493990]: mpp_info: mpp version: unknown mpp version for missing VCS info
+20:mpp[2493990]: mpp: deprecated block control, use timeout control instead
+21:mpp[2493990]: mpp_dec: mpp_dec use internal frame buffer group
+22:mpp[2493990]: mpp_info: mpp version: unknown mpp version for missing VCS info
+23:mpp[2493990]: mpp: deprecated block control, use timeout control instead
+24:mpp[2493990]: mpp_dec: mpp_dec use internal frame buffer group
+25:  ok:   8 reference pictures per clip
+26:== import: <build-dir>/test/a-vp9.ivf into 8 surfaces made from client dma-bufs (DRM_PRIME_2, pitch 1344, chroma at row 736, heap /dev/dma_heap/system-uncached)
+27:  ok:   every imported surface exports the client's own dma-buf with the client's layout
+28:mpp[2493990]: mpp_info: mpp version: unknown mpp version for missing VCS info
+29:mpp[2493990]: mpp: deprecated block control, use timeout control instead
+30:mpp[2493990]: mpp_dec: mpp_dec use internal frame buffer group
+31:  ok:   all 8 pictures are in the client's buffers, identical to the reference
+32:  ok:   the padding of the client's layout is untouched
+33:== re-create: surfaces destroyed, the same buffers imported again (DRM_PRIME), fds closed, <build-dir>/test/b-vp8.ivf decoded
+34:mpp[2493990]: mpp_info: mpp version: unknown mpp version for missing VCS info
+35:mpp[2493990]: mpp: deprecated block control, use timeout control instead
+36:mpp[2493990]: mpp_dec: mpp_dec use internal frame buffer group
+37:  ok:   all 8 client buffers now hold the second clip
+38:  ok:   surfaces destroyed; the client's mappings are still its own
+39:== pool: driver-allocated surfaces exported, <build-dir>/test/a-vp9.ivf decoded; destroyed, the exports imported again, <build-dir>/test/b-vp8.
+40:mpp[2493990]: mpp_info: mpp version: unknown mpp version for missing VCS info
+41:mpp[2493990]: mpp: deprecated block control, use timeout control instead
+42:mpp[2493990]: mpp_dec: mpp_dec use internal frame buffer group
+43:  ok:   the 8 exported buffers show the first clip
+44:mpp[2493990]: mpp_info: mpp version: unknown mpp version for missing VCS info
+45:mpp[2493990]: mpp: deprecated block control, use timeout control instead
+
+=== SHIPPED 4.0.0 (system driver), same test
+exit=1
+18
+PASS: 58 of 58 cases as expected
+  FAIL: 8 of 8 imported surfaces do not export the client's buffer and layout
+  FAIL: 0 of 8 client buffers hold the decoded picture (8 still look unwritten: decoded into a private buffer?)
+  FAIL: 0 of 8 client buffers hold the second clip; 0 still hold the FIRST clip's picture (the stale-picture bug)
+  FAIL: 0 of 7 re-imported buffers show the second clip; 7 still show the FIRST clip (the stale-picture bug)
+  FAIL: fourcc YV12: accepted
+  FAIL: NV12 with an XR24 layer: accepted
+  FAIL: a non-linear format modifier: accepted
+  FAIL: planes in two objects: accepted
+  FAIL: three layers: accepted
+  FAIL: a pitch narrower than the picture: accepted
+  FAIL: two different pitches: accepted
+  FAIL: a chroma offset that is not whole rows: accepted
+  FAIL: chroma starting inside the luma rows: accepted

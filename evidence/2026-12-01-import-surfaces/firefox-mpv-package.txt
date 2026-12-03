@@ -1,0 +1,15 @@
+firefox film-vp9-20s.webm: vmon n25=0 av1d=0 rkvdec=9+8 -
+firefox hdr-vp9p2-20s.webm: vmon n25=0 av1d=0 rkvdec=9+8 -
+mpv tos-hevc10-20s.mkv: Using hardware decoding (vaapi) | dropped:  | errors: 0
+mpv hdr-vp9p2-20s.mkv: Using hardware decoding (vaapi) | dropped:  | errors: 0
+mpv film-vp9-20s.mkv: Using hardware decoding (vaapi) | dropped:  | errors: 0
+driver errors in Firefox log: 0
+out: <run-dir>
+firefox film-vp9-20s.webm +8s: n25=18 rkvdec=17+18/s RDD_Process:120408,
+firefox film-vp9-20s.webm +9s: n25=18 rkvdec=18+18/s RDD_Process:120408,
+firefox film-vp9-20s.webm +10s: n25=18 rkvdec=18+18/s RDD_Process:120408,
+firefox hdr-vp9p2-20s.webm +8s: n25=13 rkvdec=46+47/s RDD_Process:121525,
+firefox hdr-vp9p2-20s.webm +9s: n25=13 rkvdec=45+44/s RDD_Process:121525,
+firefox hdr-vp9p2-20s.webm +10s: n25=13 rkvdec=45+44/s RDD_Process:121525,
+mpp/soc errors: 0; rk-vaapi errors: 0
+out: <run-dir>

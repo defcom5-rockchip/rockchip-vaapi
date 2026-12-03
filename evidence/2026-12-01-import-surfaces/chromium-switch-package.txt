@@ -1,0 +1,11 @@
+t+0s browser=chromium driver=system extra='--autoplay-policy=no-user-gesture-required' url=https://www.youtube.com/watch?v=enYt0JR6kwo&t=0s out=<run-dir>
+t+12s try 1: started on VP9 (rkvdec 398 in 4 s); waiting up to 100 s for the switch to AV1
+t+30s try 1: SWITCH seen. vmon: t+30s 25 10 76 1297 91 0 0 chromium:82426,
+t+47s after 5 screenshots. vmon: t+47s 25 10 76 1297 93 0 0 chromium:82426,
+################ RESULT: switched
+driver log: 19180 lines; loaded from: 
+imported from client fd: 24   placeholder: 26   import refused: 0   n_attribs=2 requests: 24
+configs:       2 CreateConfig: profile=17       2 CreateConfig: profile=18       2 CreateConfig: profile=21       2 CreateConfig: profile=32       1 CreateConfig: profile=19       1 CreateConfig: prof
+driver error-like lines: 0
+max n25 while chromium held the decoder in this run: 26
+out: <run-dir>   (the browser is left running)
