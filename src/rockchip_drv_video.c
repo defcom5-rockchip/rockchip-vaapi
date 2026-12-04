@@ -51,15 +51,24 @@ struct dma_buf_export_sync_file { __u32 flags; __s32 fd; };
 #define DMA_BUF_IOCTL_EXPORT_SYNC_FILE _IOWR(DMA_BUF_BASE, 2, struct dma_buf_export_sync_file)
 #endif
 /* The RGA does not take part in dma-buf implicit fencing.  Before it rewrites
- * a buffer the compositor may still be reading, export that buffer's READ
- * fences as a sync_file and hand it to the RGA job as in_fence_fd; the RGA
- * then waits for the GPU to finish with the buffer.  Kernel 6.1 supports the
- * ioctl (verified on the BSP kernel); where the GPU driver sets no fences the
- * sync_file is already signalled and this costs nothing.  -1 = no fence. */
-static int rga_read_fence(int dmabuf_fd)
+ * a buffer the compositor may still be reading, export that buffer's fences
+ * as a sync_file and hand it to the RGA job as in_fence_fd; the RGA then
+ * waits for the GPU to finish with the buffer.  Kernel 6.1 supports the ioctl
+ * (verified on the BSP kernel); where the GPU driver sets no fences the
+ * sync_file is already signalled and this costs nothing.  -1 = no fence.
+ * The RGA is a WRITER of the destination, so it asks with DMA_BUF_SYNC_WRITE:
+ * on 6.1 (dma-buf.c, dma_resv_usage_rw) that returns every fence on the
+ * buffer, the GPU's read fences included; SYNC_READ returned only the write
+ * fences, so until 4.5.0 the RGA could overwrite a buffer the GPU was still
+ * sampling (handoff 2026-12-03, part 1 item 4b).
+ * `fenced`: our own write fence (RKVA_FENCE, see "write fence" below) is on
+ * the buffer.  Then no in-fence at all: the export would hand the RGA our own
+ * fence to wait on, and vgem attached it only because nothing else was
+ * pending on the buffer. */
+static int rga_read_fence(int dmabuf_fd, bool fenced)
 {
-    struct dma_buf_export_sync_file ex = { .flags = DMA_BUF_SYNC_READ, .fd = -1 };
-    if (dmabuf_fd < 0 || ioctl(dmabuf_fd, DMA_BUF_IOCTL_EXPORT_SYNC_FILE, &ex) != 0)
+    struct dma_buf_export_sync_file ex = { .flags = DMA_BUF_SYNC_WRITE, .fd = -1 };
+    if (fenced || dmabuf_fd < 0 || ioctl(dmabuf_fd, DMA_BUF_IOCTL_EXPORT_SYNC_FILE, &ex) != 0)
         return -1;
     return ex.fd;
 }
@@ -277,6 +286,9 @@ typedef struct {
     long long       start_t0;       /* rk_now_us() at the context's first paced picture (0 = none yet) */
     bool            start_logged;   /* "start window done" logged */
     long long       pace_us, pace_max_us;
+    /* write fence (RKVA_FENCE): attached / refused busy / failed / signalled late by the watchdog, since the last
+       "fence:" summary line */
+    unsigned        fence_ok, fence_busy, fence_err, fence_late;
     /* AV1 packets go to MPP from a per-context submit thread (see av1_put): the client's EndPicture never waits on
        MPP_ERR_BUFFER_FULL.  sub_lock/sub_cv live while sub_started. */
     struct RkPkt   *sub_head, *sub_tail;
@@ -302,6 +314,8 @@ static unsigned g_ctx_life;   /* source of RKContext.life */
 #define PACE_CAP_START_MS 1500 /* for a decoder's first 4 pictures: MPP's info change and buffer allocation put the
                                  first output up to 133 ms after mpp_init at 4K (mpv, 53 starts) */
 #define PACE_SUMMARY 600      /* paced pictures per "pace:" summary line */
+#define FENCE_LATE_MS 500     /* write fence: a picture whose output never came is released after this (watchdog) */
+#define FENCE_SUMMARY 600     /* fences attached per "fence:" summary line */
 /* AV1 start window (see av1_pace): shown pictures of a new decoder that EndPicture decodes and waits for itself */
 #define PACE_START_ALL (1 << 29)   /* RKVA_PACE_START=all: every shown picture */
 static int pace_start_ms(void) {   /* RKVA_PACE_START_MS: the window also lasts at least this long */
@@ -391,6 +405,15 @@ typedef struct {
     bool         decode_failed;
     int          imp_rows;       /* picture rows the client's buffer can take (its chroma plane may be shorter than vstride / 2) */
     size_t       imp_size;       /* usable bytes of the client's buffer */
+    /* Write fence on an imported surface (RKVA_FENCE=vgem, see "write fence" below).  vg_handle: the client's dma-buf
+       as a GEM handle on the vgem node (0 = not imported yet, vg_bad = import refused, never retried).  vg_fence: the
+       vgem fence attached for the picture of generation vg_gen, 0 = none pending; vg_t0 its attach time (rk_now_us).
+       Under `lock`. */
+    uint32_t     vg_handle;
+    bool         vg_bad;
+    uint32_t     vg_fence;
+    uint32_t     vg_gen;
+    long long    vg_t0;
     pthread_mutex_t  lock;
     pthread_cond_t   cond;
 } RKSurface;
@@ -516,6 +539,7 @@ extern RK_S32  mpp_av1d_rkva_deferred_refresh(void) __attribute__((weak));
 extern MPP_RET mpp_av1d_rkva_enable(MppCtx ctx) __attribute__((weak));
 #define RKVA_MPP_PROTOCOL 2
 static void out_thread_start(RKContext *c, RKDriver *d);   /* output thread, see out_thread_main */
+static void fence_surface_free(RKSurface *s);               /* write fence (RKVA_FENCE), see fence_attach */
 static void out_thread_stop(RKContext *c);
 
 /* Tear an MPP decoder down without stranding its buffers.
@@ -571,6 +595,7 @@ static VAStatus rk_Terminate(VADriverContextP ctx) {
         if (d->surfaces[i].frame) mpp_frame_deinit(&d->surfaces[i].frame);
         if (d->surfaces[i].zc_frame) mpp_frame_deinit(&d->surfaces[i].zc_frame);
         if (d->surfaces[i].zc_prev)  mpp_frame_deinit(&d->surfaces[i].zc_prev);
+        fence_surface_free(&d->surfaces[i]);
         if (d->surfaces[i].prime_fd >= 0) close(d->surfaces[i].prime_fd);
         if (d->surfaces[i].priv_buf)   mpp_buffer_put(d->surfaces[i].priv_buf);
         if (d->surfaces[i].priv_group) mpp_buffer_group_put(d->surfaces[i].priv_group);
@@ -863,6 +888,135 @@ static void import_cpu_access(int fd, bool begin) {
     if (fd >= 0) ioctl(fd, DMA_BUF_IOCTL_SYNC, &s);
 }
 
+/* ── write fence on an imported surface (RKVA_FENCE=vgem) ─────────
+ * The race this closes (KI-16 / VID-10, handoffs 2026-12-02/03): on the import path the picture is copied into the
+ * client's dma-buf by the output thread AFTER vaEndPicture returned (AV1 pacing lets two pictures stay unfinished;
+ * measured in Chrome: the newest picture unfinished at hand-out for 51-62 % of pictures, p99 50-66 ms).  Chromium
+ * never waits on a picture; its GL samples the buffer when it composites, and on Mesa Panthor the GPU job waits
+ * only on dma-buf WRITE fences that are on the buffer at submit.  Nothing put one there, so a late copy showed as a
+ * lower band of the previous picture.
+ *
+ * With RKVA_FENCE=vgem the driver puts one there: before the picture is handed to MPP (and so before EndPicture
+ * returns) a vgem fence is attached to the client's buffer as a WRITE fence (DRM_IOCTL_VGEM_FENCE_ATTACH on the
+ * buffer imported into the vgem node), and the output thread signals it once the copy is in the buffer.  Every GPU
+ * user of the buffer (Chromium's GL, the compositor, VOP2 scan-out) then waits GPU-side; no VA call, no client
+ * change.  vgem fences time out after 10 s in the kernel; the driver's own watchdog (FENCE_LATE_MS) releases a
+ * fence whose picture never produced an output long before that.
+ *
+ * Rules the copy follows while our fence is on the buffer (`fenced`):
+ *  - no DMA_BUF_IOCTL_SYNC START: it waits for every fence on the buffer, our own included (self-deadlock), and
+ *    for GPU reads that are queued behind our fence and cannot start before we signal.  vgem attaches a write fence
+ *    only when nothing else is pending on the buffer (-EBUSY otherwise), so at attach time the buffer was quiescent,
+ *    and readers submitted later wait for us.  SYNC END still runs (cache maintenance, no wait).
+ *  - no RGA in-fence (rga_read_fence): same reason.
+ *  - -EBUSY (a GPU read of the buffer still in flight at EndPicture, e.g. the client re-targets a surface it is
+ *    still showing): no fence for that picture, today's path (SYNC START waits), counted as fence_busy.
+ * Signalled on every exit: copy done (whatever it wrote), the surface re-targeted (BeginPicture bumps gen), the
+ * decode refused, the surface or the context destroyed, vaTerminate, or the watchdog.  Off by default; AV1 only;
+ * imported surfaces only. */
+#include <libdrm/drm.h>
+struct rk_vgem_fence_attach { __u32 handle; __u32 flags; __u32 out_fence; __u32 pad; };
+struct rk_vgem_fence_signal { __u32 fence; __u32 flags; };
+#define RK_VGEM_FENCE_WRITE 0x1
+#define RK_IOCTL_VGEM_FENCE_ATTACH DRM_IOWR(DRM_COMMAND_BASE + 0x1, struct rk_vgem_fence_attach)
+#define RK_IOCTL_VGEM_FENCE_SIGNAL DRM_IOW (DRM_COMMAND_BASE + 0x2, struct rk_vgem_fence_signal)
+static int fence_mode(void) {                   /* 1 = vgem, 0 = off (default) */
+    static int v = -1;
+    if (v < 0) { const char *e = getenv("RKVA_FENCE"); v = (e && !strcmp(e, "vgem")) ? 1 : 0; }
+    return v;
+}
+static int vgem_fd = -1;
+static pthread_once_t vgem_once = PTHREAD_ONCE_INIT;
+static void vgem_open(void) {
+    for (int i = 128; i < 192; i++) {           /* render nodes: the only /dev/dri nodes a GPU sandbox lets through */
+        char path[32]; snprintf(path, sizeof path, "/dev/dri/renderD%d", i);
+        int fd = open(path, O_RDWR | O_CLOEXEC);
+        if (fd < 0) continue;
+        char name[16] = {0};
+        struct drm_version v = { .name_len = sizeof name - 1, .name = name };
+        if (ioctl(fd, DRM_IOCTL_VERSION, &v) == 0 && !strcmp(name, "vgem")) {
+            vgem_fd = fd;
+            LOG("fence: vgem at %s: write fences on imported surfaces", path);
+            return;
+        }
+        close(fd);
+    }
+    LOG("fence: RKVA_FENCE=vgem but no vgem render node (modprobe vgem): fences off");
+}
+static int vgem_node(void) { if (!fence_mode()) return -1; pthread_once(&vgem_once, vgem_open); return vgem_fd; }
+/* Signal and forget the fence pending on s, if any.  s->lock held. */
+static void fence_signal_locked(RKSurface *s, const char *why) {
+    if (!s->vg_fence) return;
+    struct rk_vgem_fence_signal sg = { .fence = s->vg_fence };
+    if (ioctl(vgem_fd, RK_IOCTL_VGEM_FENCE_SIGNAL, &sg) != 0)
+        LOG("fence: signal of fence %u (surface gen %u) failed: %s", s->vg_fence, s->vg_gen, strerror(errno));
+    else if (why) LOG("fence: fence %u signalled: %s (%lld us after attach)", s->vg_fence, why, rk_now_us() - s->vg_t0);
+    s->vg_fence = 0;
+}
+/* Attach a write fence to the imported surface sid for the picture about to be decoded into it.  Call before the
+   picture goes to MPP, so no output can land before the fence is on the buffer.  No-op for anything but an imported
+   surface with RKVA_FENCE=vgem. */
+static void fence_attach(RKContext *c, RKDriver *d, VAContextID cid, VASurfaceID sid) {
+    int vfd = vgem_node();
+    if (vfd < 0) return;
+    RKSurface *s = surface_by_id(d, sid);
+    if (!s || !s->imported || s->prime_fd < 0) return;
+    pthread_mutex_lock(&s->lock);
+    if (s->vg_bad) { pthread_mutex_unlock(&s->lock); return; }
+    fence_signal_locked(s, "replaced before its picture was submitted");   /* should not happen: BeginPicture released it */
+    if (!s->vg_handle) {
+        struct drm_prime_handle ph = { .fd = s->prime_fd };
+        if (ioctl(vfd, DRM_IOCTL_PRIME_FD_TO_HANDLE, &ph) != 0) {
+            s->vg_bad = true;
+            LOG("fence: surface=0x%x: vgem cannot import the client's buffer (fd %d): %s -- no fences on this surface",
+                (unsigned)sid, s->prime_fd, strerror(errno));
+            pthread_mutex_unlock(&s->lock);
+            return;
+        }
+        s->vg_handle = ph.handle;
+    }
+    struct rk_vgem_fence_attach at = { .handle = s->vg_handle, .flags = RK_VGEM_FENCE_WRITE };
+    if (ioctl(vfd, RK_IOCTL_VGEM_FENCE_ATTACH, &at) == 0) {
+        s->vg_fence = at.out_fence; s->vg_gen = s->gen; s->vg_t0 = rk_now_us();
+        c->fence_ok++;
+    } else if (errno == EBUSY) {
+        c->fence_busy++;                        /* a GPU job still has the buffer: this picture takes the unfenced path */
+        if (c->fence_busy <= 3) LOG("fence: surface=0x%x busy (a GPU job still holds the buffer): this picture unfenced", (unsigned)sid);
+    } else {
+        c->fence_err++;
+        if (c->fence_err <= 3) LOG("fence: surface=0x%x attach failed: %s", (unsigned)sid, strerror(errno));
+    }
+    pthread_mutex_unlock(&s->lock);
+    if (c->fence_ok + c->fence_busy + c->fence_err >= FENCE_SUMMARY) {
+        LOG("fence: context 0x%x: %u fences attached, %u busy (unfenced), %u failed, %u released late by the watchdog",
+            cid, c->fence_ok, c->fence_busy, c->fence_err, c->fence_late);
+        c->fence_ok = c->fence_busy = c->fence_err = c->fence_late = 0;
+    }
+}
+/* Watchdog, from the output thread: release a fence whose picture produced no output within FENCE_LATE_MS (a hidden
+   picture that never shows, a decode MPP dropped).  vgem would release it itself after 10 s. */
+static void fence_sweep(RKContext *c, RKDriver *d, VAContextID cid) {
+    if (vgem_fd < 0) return;
+    long long now = rk_now_us();
+    for (int i = 0; i < MAX_SURFACES; i++) {
+        RKSurface *s = &d->surfaces[i];
+        if (!s->used || !s->vg_fence || s->ctx_id != cid) continue;
+        pthread_mutex_lock(&s->lock);
+        if (s->vg_fence && now - s->vg_t0 > FENCE_LATE_MS * 1000LL) {
+            c->fence_late++;
+            fence_signal_locked(s, c->fence_late <= 5 ? "watchdog: no output for its picture" : NULL);
+        }
+        pthread_mutex_unlock(&s->lock);
+    }
+}
+/* The surface goes away: release its fence and its vgem handle.  s->lock NOT held (the caller has torn the lock down
+   or holds the context's out_lock). */
+static void fence_surface_free(RKSurface *s) {
+    if (vgem_fd < 0) return;
+    if (s->vg_fence) { struct rk_vgem_fence_signal sg = { .fence = s->vg_fence }; ioctl(vgem_fd, RK_IOCTL_VGEM_FENCE_SIGNAL, &sg); s->vg_fence = 0; }
+    if (s->vg_handle) { struct drm_gem_close gc = { .handle = s->vg_handle }; ioctl(vgem_fd, DRM_IOCTL_GEM_CLOSE, &gc); s->vg_handle = 0; }
+}
+
 /* vaCreateSurfaces (old API, redirected).  imports: NULL to allocate each surface's buffer here; otherwise one
    client buffer per surface, already checked by rk_import_layout against this width and height. */
 static VAStatus create_surfaces_impl(VADriverContextP ctx,
@@ -1014,6 +1168,7 @@ static VAStatus rk_DestroySurfaces(VADriverContextP ctx,
         if (s->frame)      mpp_frame_deinit(&s->frame);
         if (s->zc_frame)   mpp_frame_deinit(&s->zc_frame);   /* routed between the take and out_lock */
         if (s->zc_prev)    mpp_frame_deinit(&s->zc_prev);
+        fence_surface_free(s);
         if (s->prime_fd >= 0) close(s->prime_fd);
         if (s->priv_buf)   { mpp_buffer_put(s->priv_buf);        s->priv_buf   = NULL; }
         if (s->priv_group) { mpp_buffer_group_put(s->priv_group); s->priv_group = NULL; }
@@ -1286,6 +1441,7 @@ static VAStatus rk_DestroyContext(VADriverContextP ctx, VAContextID id) {
            The id is compared again here, under the surface's lock: the test above ran without it, and another
            decoder may have taken the surface (BeginPicture) and finished a picture on it since. */
         if (ws->ctx_id == id && ws->decoded) ws->ctx_id = 0;
+        fence_signal_locked(ws, NULL);         /* nothing of this decoder will land in it now */
         pthread_cond_broadcast(&ws->cond); pthread_mutex_unlock(&ws->lock);
     }
     pthread_mutex_unlock(&c->out_lock); pthread_mutex_unlock(&c->av1_lock);
@@ -1407,6 +1563,7 @@ static VAStatus rk_BeginPicture(VADriverContextP ctx,
         s->decode_failed = false;
         s->ctx_id  = ctx_id;
         if (++s->gen == 0) s->gen = 1;
+        fence_signal_locked(s, NULL);            /* the client reuses the buffer: whatever its old picture did, let the GPU go */
         pthread_cond_broadcast(&s->cond);        /* a pacing wait on the previous picture ends (gen changed) */
         if (first && imported && !c->importer) {
             c->importer = true;
@@ -1523,7 +1680,7 @@ static inline void nv15_row_to_p010(const uint8_t *srow, uint16_t *drow, int n)
  * surface and was not written); out_w and out_h get the picture size actually written.  Does not consume the frame. */
 /* dbuf/dhs/dvs: the destination buffer and layout, read by the caller under s->lock (surface_grow may swap them; the
    caller holds a reference on dbuf for the duration of the copy). */
-static int rk_copy_into_surface(MppFrame frame, RKSurface *s, VASurfaceID sid, MppBuffer dbuf, int dhs, int dvs,
+static int rk_copy_into_surface(MppFrame frame, RKSurface *s, VASurfaceID sid, MppBuffer dbuf, int dhs, int dvs, bool fenced,
                                 int *out_w, int *out_h)
 {
     MppBuffer      buf    = mpp_frame_get_buffer(frame);
@@ -1620,7 +1777,7 @@ static int rk_copy_into_surface(MppFrame frame, RKSurface *s, VASurfaceID sid, M
             rga_set_rect(&rs.rect, 0, 0, copy_w, copy_h, src_hs, src_vs, RK_FORMAT_YCbCr_420_SP);
             rd.fd = dfd; rd.mmuFlag = 1; rd.core = RGA3_CORES;
             rga_set_rect(&rd.rect, 0, 0, copy_w, copy_h, dst_hs, dst_vs, RK_FORMAT_YCbCr_420_SP);
-            int fence = rga_read_fence(dfd);
+            int fence = rga_read_fence(dfd, fenced);
             rd.in_fence_fd = fence;
             if (c_RkRgaBlit(&rs, &rd, NULL) == 0)
                 copied = 2;   /* 2 = RGA hardware blit (fenced) */
@@ -1660,7 +1817,7 @@ static int rk_copy_into_surface(MppFrame frame, RKSurface *s, VASurfaceID sid, M
                 rd.is_10b_compact = 1; rd.is_10b_endian = 1;
                 rga_set_rect(&rd.rect, 0, 0, copy_w, copy_h, dst_hs * 2, dst_vs,
                              RK_FORMAT_YCbCr_420_SP_10B);
-                int fence = rga_read_fence(dfd);
+                int fence = rga_read_fence(dfd, fenced);
                 rd.in_fence_fd = fence;
                 int ret = c_RkRgaBlit(&rs, &rd, NULL);
                 rga_fence_done(fence);
@@ -1764,7 +1921,7 @@ static void surface_zc_materialize(RKDriver *d, RKSurface *s, bool keep_exported
         int w = 0, h = 0;
         long long t0 = rk_now_us();
         int copied = rk_copy_into_surface(s->zc_frame, s, (VASurfaceID)(SURFACE_ID_BASE + (unsigned)(s - d->surfaces)),
-                                          s->priv_buf, s->hstride, s->vstride, &w, &h);   /* under s->lock */
+                                          s->priv_buf, s->hstride, s->vstride, false, &w, &h);   /* under s->lock; never an imported surface */
         if (w > 0) s->width = w;
         if (h > 0) s->height = h;
         LOG("zero-copy: surface=0x%x read without an export: copied=%d copy_us=%lld%s",
@@ -1888,16 +2045,22 @@ static void assign_mpp_frame(MppFrame frame, RKContext *c, RKDriver *d)
     pthread_mutex_lock(&s->lock);
     MppBuffer dbuf = s->priv_buf; int dhs = s->hstride, dvs = s->vstride;
     if (dbuf) mpp_buffer_inc_ref(dbuf);
+    bool fenced = s->vg_fence != 0;              /* our write fence is on the buffer (see "write fence"): no waits on it */
     pthread_mutex_unlock(&s->lock);
     /* an imported surface: the copy writes the client's dma-buf, which wants its CPU access announced (MPP's fd of
        the buffer is valid while we hold dbuf) */
     int sync_fd = (dbuf && s->imported) ? mpp_buffer_get_fd(dbuf) : -1;
-    import_cpu_access(sync_fd, true);
-    int copied = rk_copy_into_surface(frame, s, sid, dbuf, dhs, dvs, &copy_w, &copy_h);
+    if (!fenced) import_cpu_access(sync_fd, true);
+    int copied = rk_copy_into_surface(frame, s, sid, dbuf, dhs, dvs, fenced, &copy_w, &copy_h);
     import_cpu_access(sync_fd, false);
     if (dbuf) mpp_buffer_put(dbuf);
     long long t_copy1 = rk_now_us();
     mpp_frame_deinit(&frame);
+    if (fenced) {                                /* the picture is in the buffer (or never will be): the GPU may read it */
+        pthread_mutex_lock(&s->lock);
+        fence_signal_locked(s, NULL);
+        pthread_mutex_unlock(&s->lock);
+    }
 
     pthread_mutex_lock(&s->lock);
     if (tagged && pgen != s->gen) {              /* re-targeted during the copy: the new picture's output will follow */
@@ -1925,8 +2088,8 @@ static void assign_mpp_frame(MppFrame frame, RKContext *c, RKDriver *d)
     s->decoded  = true;
     pthread_cond_broadcast(&s->cond);
     pthread_mutex_unlock(&s->lock);
-    LOG("assign_mpp_frame: surface=0x%x prime_fd=%d MPP %dx%d stride=%dx%d fmt=0x%x mode=0x%x copied=%d copy_us=%lld",
-        (unsigned)sid, s->prime_fd, fwidth, fheight, fhs, fvs, (unsigned)ffmt, fmode, copied, t_copy1 - t_copy0);
+    LOG("assign_mpp_frame: surface=0x%x prime_fd=%d MPP %dx%d stride=%dx%d fmt=0x%x mode=0x%x copied=%d copy_us=%lld%s",
+        (unsigned)sid, s->prime_fd, fwidth, fheight, fhs, fvs, (unsigned)ffmt, fmode, copied, t_copy1 - t_copy0, fenced ? " fenced" : "");
 }
 
 /* Output thread.  It blocks in MPP's output queue (MPP_SET_OUTPUT_TIMEOUT) and routes every frame as soon as MPP
@@ -1954,6 +2117,7 @@ static void *out_thread_main(void *arg) {
         } else if (r != MPP_OK && r != MPP_ERR_TIMEOUT) {
             usleep(1000);                                     /* unexpected error: do not spin */
         }
+        if (vgem_fd >= 0) fence_sweep(c, d, (VAContextID)((c - d->contexts) + CONTEXT_ID_BASE));   /* write-fence watchdog */
     }
     return NULL;
 }
@@ -3223,7 +3387,12 @@ static VAStatus rk_EndPicture(VADriverContextP ctx, VAContextID ctx_id) {
     if (c->coding == MPP_VIDEO_CodingAVC)
         st = do_h264_decode(c, d);
     else if (c->coding == MPP_VIDEO_CodingAV1) {
+        fence_attach(c, d, ctx_id, c->render_target);    /* before MPP can output anything for it */
         st = do_av1_decode(c, d);
+        if (st != VA_STATUS_SUCCESS) {
+            RKSurface *rt = surface_by_id(d, c->render_target);
+            if (rt) { pthread_mutex_lock(&rt->lock); fence_signal_locked(rt, "decode refused"); pthread_mutex_unlock(&rt->lock); }
+        }
         if (st == VA_STATUS_SUCCESS) {
             pthread_mutex_lock(&c->av1_lock);
             bool mine = c->av1_pending.surface == c->render_target;
