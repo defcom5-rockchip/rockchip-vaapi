@@ -319,7 +319,7 @@ static unsigned g_ctx_life;   /* source of RKContext.life */
 #define PACE_CAP_START_MS 1500 /* for a decoder's first 4 pictures: MPP's info change and buffer allocation put the
                                  first output up to 133 ms after mpp_init at 4K (mpv, 53 starts) */
 #define PACE_SUMMARY 600      /* paced pictures per "pace:" summary line */
-#define FENCE_DEFAULT 0       /* RKVA_FENCE unset: 0 = off, 1 = auto (fences wherever a vgem node exists; the release default once the soak passes) */
+#define FENCE_DEFAULT 1       /* RKVA_FENCE unset: 1 = auto (fences wherever a vgem node exists, silently off elsewhere), 0 = off */
 #define FENCE_LATE_MS 500     /* write fence: a picture whose output never came is released after this (watchdog) */
 #define FENCE_SUMMARY 600     /* fences attached per "fence:" summary line */
 #define FENCE_ROTATE 20000    /* fences per vgem fd before it is re-opened: vgem keeps a signalled fence's id slot until the fd closes */
@@ -4319,7 +4319,7 @@ VAStatus __vaDriverInit_1_20(VADriverContextP ctx)  /* NOLINT */
     ctx->max_image_formats    = 4;
     ctx->max_subpic_formats   = 4;
     ctx->max_display_attributes = 4;
-    ctx->str_vendor           = "Rockchip MPP VA-API Driver 4.5.0 Number Nine \"Pepper Pro\" (defcom5)";
+    ctx->str_vendor           = "Rockchip MPP VA-API Driver 4.6.0 Number Nine \"Pepper Pro Final\" (defcom5)";
 
     struct VADriverVTable *v = ctx->vtable;
     v->vaTerminate                = rk_Terminate;

@@ -1,3 +1,33 @@
+rockchip-vaapi (4.6.0-1) resolute; urgency=medium
+
+  * Release 4.6.0 Number Nine "Pepper Pro Final": AV1 in Chrome and Chromium
+    no longer flashes a band of an older picture in demanding scenes (KI-16).
+    The browser composites each decoded picture from its own buffer without
+    waiting for it; the driver copies the picture into that buffer after
+    vaEndPicture has returned, and in heavy 4K60 scenes the copy could still
+    be running when the browser sampled the buffer. The driver now attaches a
+    dma-buf write fence to the buffer before the picture goes to the decoder
+    and signals it once the copy has landed, so the GPU, the compositor and
+    the display controller wait for the copy on their side. Measured on an
+    Orange Pi 5 Plus (Chrome 158, YouTube 4K60 AV1, 3840x2160@120, scanout
+    recorder): flashes of an old picture in four minutes of hard scenes 267
+    with 4.5.0, 43 with the first fenced build, dropped frames unchanged; the
+    release build also fences the two placeholder surfaces the browser adds
+    after a codec switch, where those 43 came from, and bounds a wait that
+    could stall one picture for 10 s.
+  * The fence comes from the kernel's vgem driver. It is on wherever a vgem
+    render node exists (RKVA_FENCE=auto, the default); RKVA_FENCE=off turns it
+    off, RKVA_FENCE=vgem asks for it explicitly. vgem must be loaded before
+    the browser starts (modprobe vgem, or the image loads it at boot).
+  * RGA copies (the 10-bit NV15 -> P010 lane, RKVA_RGA_COPY=1) now wait for
+    every fence on the destination, the GPU's read fences included; until now
+    they asked for the write fences only and could overwrite a buffer the GPU
+    was still sampling.
+  * Nothing changes for clients that wait on their pictures (Firefox, mpv,
+    FFmpeg) or for H.264, HEVC, VP8 and VP9.
+
+ -- defcom5-rockchip <286489597+defcom5-rockchip@users.noreply.github.com>  Fri, 04 Dec 2026 07:01:05 +0000
+
 rockchip-vaapi (4.5.0-1) resolute; urgency=medium
 
   * Release 4.5.0 Number Nine "Pepper Pro": Chrome and Chromium no longer

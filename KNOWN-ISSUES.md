@@ -4,7 +4,7 @@ Hardware-verified on Orange Pi 5B (RK3588S) unless noted. Reports from other
 RK3588/RK3588S boards are welcome — decode silicon is identical across the two,
 so behaviour should match.
 
-Current as of **v4.5.0** (2026-12-01).
+Current as of **v4.6.0** (2026-12-04).
 
 ---
 
@@ -414,10 +414,12 @@ content, and low-delay playback (WebRTC, WebCodecs) may show stale frames. 3.0.0
 **Workaround:** Plaid Pi's MPP (`+pd32` or later) on RK3588 — published for Ubuntu 24.04 and 26.04 at
 https://github.com/defcom5-rockchip/mpp/releases/tag/pd35.
 
-## KI-16: AV1 in Chrome/Chromium — a rare old frame mid-stream when the browser runs out of decoded pictures (v3.5.0)
+## KI-16: AV1 in Chrome/Chromium — a band of an old frame mid-stream when the browser runs out of decoded pictures — FIXED in v4.6.0
 
-**Status:** open · same as 3.0.0 · start-up flicker fixed in 3.5.0 · the mid-stream case measured on 4.5.0's import
-path 2026-12-02 (below); its fix is planned for the next version
+**Status:** fixed in v4.6.0 (a dma-buf write fence, below) · start-up flicker fixed in 3.5.0 · the mid-stream case
+measured on 4.5.0's import path 2026-12-02 and its fix measured 2026-12-03 (first build: 267 → 43 flashes in the same
+stretch, no frames lost; the 43 traced to two unfenced placeholder surfaces, fenced in the release build, whose re-run
+is recorded in `evidence/2026-12-03-write-fence/`)
 
 Chrome and Chromium never wait for a picture they decoded: they sync each surface once, when they import it, and
 composite its dma-buf whenever the picture is due; vaapi_wrapper.cc even notes that vaEndPicture "should not be
@@ -459,6 +461,31 @@ written it shows the surface's previous content (or green on a surface's first u
   default stays. The fix must keep the decoder running ahead and still stop the browser compositing an unfinished
   copy: a write fence on the imported buffer that the compositor waits for (Mesa Panthor, KWin and the display
   controller honour dma-buf fences), or a copy fast enough to land first.
+- **Fix (v4.6.0): a dma-buf write fence on the client's buffer.** Before an AV1 picture goes to MPP, the driver attaches
+  a `vgem` fence (the kernel's virtual GEM driver; the buffer is PRIME-imported into its node, then
+  `DRM_IOCTL_VGEM_FENCE_ATTACH` as a WRITE fence) to the buffer the picture will land in — an imported surface, or a
+  placeholder the browser exported before decoding — and the output thread signals it once the copy is in the buffer.
+  Mesa Panthor waits on a buffer's write fences at every GPU submit, KWin and the display controller follow the same
+  fences, so the browser shows the picture only when it is complete; no browser change, no `vaSyncSurface`. The copy
+  itself waits for nothing while its fence is on the buffer (vgem attaches a write fence only while nothing else is
+  pending on the buffer, so a successful attach proves the buffer quiescent; later GPU reads queue behind it); a
+  picture whose attach finds the GPU still reading the buffer (`-EBUSY`, about 1 % in the test) is copied the old way
+  after a bounded wait for those readers. Fences are released on every path a picture can take (copy done, surface
+  re-targeted, nothing coming for it, teardown, a 500 ms watchdog; vgem's own expiry is 10 s). One vgem fd per
+  decoder, re-opened after 20000 fences, because vgem keeps a signalled fence's id until the fd closes. Measured
+  2026-12-03 on the Orange Pi 5 Plus (Plaid Pi Plus 7.5, Mesa Panthor, Chrome 158, GPU sandbox on, 3840×2160@120),
+  YouTube's own 4K60 AV1 stream through a page that reproduces its VP9→AV1 switch and keeps an audio clock, scanout
+  recorder on, positions 38:45–42:55: stale-band flashes 267 without the fence, 43 with the first build (eagle 75 → 11,
+  snow 175 → 30), dropped frames 3.9 % in both, 14,235 fences attached, 165 refused busy, 0 failed. 39 of the 43 had
+  an unfenced copy ending just before them: the two placeholder surfaces Chromium adds after the switch were not
+  fenced by that build; the release build fences them. The soak's first run on that build (the longer 2290–2655
+  stretch, 365 s) gave 49 flashes, 3.0 % dropped, and two stalls of 10 s: an unfenced copy waiting for a GPU job
+  that was itself waiting on one of our fences on another buffer, which only the same output thread signals, after
+  that copy; vgem's 10 s expiry broke both. The release build bounds that wait (40 ms, then it releases the decoder's
+  pending fences). Needs `vgem` loaded before the browser starts (Chromium's GPU
+  sandbox lists the render nodes at start); without it the driver logs "no vgem render node" and behaves as 4.5.0.
+  `RKVA_FENCE=off` restores 4.5.0. Not covered: a stream with film grain (the fence goes on the display surface there,
+  by design, untested), and the Mali blob stack (Panthor only).
 
 ---
 

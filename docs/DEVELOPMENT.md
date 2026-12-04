@@ -464,6 +464,25 @@ strips `apply_grain` from the written header (experiment switch; no visible effe
 
 ---
 
+### The write fence (4.6.0)
+
+The AV1 pacing above bounds how far the decoder runs ahead, but on the import path (KI-23) Chromium samples its own
+buffer whenever it composites, and the output thread's copy into that buffer runs after `vaEndPicture` returned; in a
+heavy 4K60 scene the newest picture was unfinished at hand-out for half the pictures (p99 50-66 ms), and the browser
+showed the lower part of the previous picture (KI-16). `fence_attach` (see the "write fence" block in
+`rockchip_drv_video.c`) closes this without a browser change: before the picture goes to MPP it attaches a `vgem` write
+fence to the buffer the picture lands in (`p->out_surface`: the display surface with film grain, the render target
+otherwise), for every surface whose buffer the client holds (`imported` or `pre_exported`); `assign_mpp_frame` signals it
+after the copy, if it is still the fence of that picture. Rules worth knowing before touching it: vgem attaches a WRITE
+fence only while nothing is pending on the buffer (-EBUSY otherwise), so a fenced copy must not wait on the buffer
+(`DMA_BUF_IOCTL_SYNC START` or an RGA in-fence would wait on our own fence); an unfenced copy in fence mode waits with a
+bounded `poll()` and, past the bound, releases the decoder's pending fences (a GPU reader of that buffer can be queued
+behind one of them: a cycle this thread alone could not break, seen as a 10 s stall before the bound existed); every
+path a picture can take releases its fence (gen bumps, `av1_refuse`, no-output pictures, teardown, a 500 ms watchdog on
+the output thread); one vgem fd per decoder, re-opened after `FENCE_ROTATE` fences at a moment with none pending, because
+vgem never frees a signalled fence's id slot while the fd lives. `RKVA_FENCE=off|auto|vgem`; the node is found by
+driver name. Evidence: `evidence/2026-12-03-write-fence/`.
+
 ## Firefox process model
 
 Firefox decodes video in the **RDD (Remote Data Decoder)** sandboxed process.

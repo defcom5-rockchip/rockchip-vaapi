@@ -42,6 +42,9 @@ Key features:
 - Surfaces imported from a client's dma-buf (`DRM_PRIME`, `DRM_PRIME_2`) are honoured, so Chrome and Chromium no longer
   freeze the picture at a mid-stream codec switch; a request the driver cannot honour is refused instead of getting a
   private buffer (v4.5.0 "Pepper Pro", KI-23)
+- A dma-buf write fence on every buffer Chrome and Chromium import, signalled when the decoded picture has landed in it,
+  so the GPU, the compositor and the display controller wait for the copy instead of showing a band of the previous
+  picture in demanding AV1 scenes (v4.6.0 "Pepper Pro Final", KI-16; needs the kernel's `vgem` module)
 - Compatible with Firefox 128+ (VA-API PDM path, RDD process)
 - Implements the full VA-API 1.20 vtable (`__vaDriverInit_1_20`)
 
@@ -307,8 +310,13 @@ once the picture from two pictures earlier is in its surface, about what 3.0.0 h
 before decoding into them (Chromium, GStreamer) a new decoder — playback start, every YouTube quality step — decodes
 its first 25 shown pictures before vaEndPicture returns (`RKVA_PACE_START=n`, `RKVA_PACE_START_MS=n` adds a time floor),
 which removed the green/old-frame flicker 3.0.0 showed there (none seen in 10 measured first plays, with Plaid Pi's MPP); with Plaid Pi's MPP
-every later shown picture is decoded at once too, so the last frame of a stream is right (KI-15). A rare old frame can
-still show mid-stream when Chromium runs out of decoded pictures (KI-16, as in 3.0.0).
+every later shown picture is decoded at once too, so the last frame of a stream is right (KI-15). The remaining case,
+Chromium compositing a buffer whose copy is still running in a demanding scene (a band of the previous picture, KI-16),
+is closed in 4.6.0 by a dma-buf write fence: before an AV1 picture goes to MPP the driver attaches a `vgem` fence to the
+buffer the picture will land in and signals it when the copy is done, so the GPU, the compositor and the display
+controller wait for the picture on their side (`RKVA_FENCE`, on wherever a `vgem` render node exists; `off` restores
+4.5.0). Only buffers the client holds are fenced; clients that wait on their pictures (Firefox, mpv, FFmpeg) see no
+change.
 
 ### Environment switches
 
@@ -325,6 +333,7 @@ unless a value is listed.
 | `RKVA_PACE=n` (0–7) | 2 | AV1 pacing depth for clients that never wait on a picture; `0` = off | Chromium old-picture/green flashes |
 | `RKVA_PACE_START=n` (0–64, or `all`) | 25 | shown pictures a new decoder decodes before vaEndPicture returns; `all` = every picture | start/switch flicker vs dropped frames |
 | `RKVA_PACE_START_MS=n` (≤ 10000) | 0 | the start window also lasts at least this long | slow starts |
+| `RKVA_FENCE=auto`/`vgem`/`off` | auto | a dma-buf write fence on each buffer the client holds (Chrome/Chromium import theirs), signalled when the picture has landed, so GPU and compositor wait for the copy; needs the kernel's `vgem` module loaded before the browser starts (`modprobe vgem`); `off` = the 4.5.0 behaviour | AV1 flicker in demanding scenes (KI-16) |
 | `RKVA_AV1_NO_DEFER` | off | never use MPP's deferred refresh (always re-decode) | to compare with other MPP builds |
 | `RKVA_RGA_P010=0` / `RKVA_RGA_COPY=1` | RGA for 10-bit, CPU for 8-bit | choose the copy engine | RGA problems |
 | `RKVA_AV1_WRITER_DEBUG=1`/`2`, `RKVA_DUMP_AV1=file` | off | AV1 bit-writer warnings / dump the stream sent to MPP | AV1 stream problems |
