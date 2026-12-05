@@ -1,8 +1,9 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later
 // sffence.c - test the busy-buffer path of the 5.0.0 write fence: on a dma-buf that GPU readers still
 // hold, put a vgem fence on as a READ fence, then export everything and import it back as WRITE fences
 // (DMA_BUF_IOCTL_EXPORT/IMPORT_SYNC_FILE, Linux 6.0+). A vgem READ fence stands in for the GPU reader.
-// usage: sffence <vgem node> [<other DRM node>]   (as vgemfence: the buffer comes from the other node if given)
-// build: gcc -O2 -Wall -static -o sffence sffence.c   (helpers from the vgemfence test of 2026-12-03)
+// usage: sffence <vgem node> [<other DRM node>]   (the buffer comes from the other node if given, else from vgem)
+// build: gcc -O2 -Wall -static -o sffence sffence.c
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>

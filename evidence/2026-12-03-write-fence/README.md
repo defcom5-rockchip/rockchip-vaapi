@@ -2,7 +2,7 @@
 
 Board: Orange Pi 5 Plus, Plaid Pi Plus 7.5 (kernel 6.1.191-vendor-rk35xx, Mesa Panthor, MPP +pd35), HDMI output at
 3840x2160@120, Chrome 158 in kiosk mode with the GPU sandbox on. Driver: the `v8-vgem-fence` branch (first build,
-commit 3bd6e56; the release build adds the fixes listed at the end). `vgem.ko` built from the image's kernel source and
+commit 3bd6e56; the second and third builds below add the fixes found on it). All times are UTC. `vgem.ko` built from the image's kernel source and
 loaded before Chrome started (render node found by driver name). The test builds carried the working number 4.6.0
 (4.6.0-rc1, 4.6.0-rc2); the release is 5.0.0, the code of 4.6.0-rc2.
 
@@ -27,7 +27,7 @@ test as the 2026-12-02 measurement in KNOWN-ISSUES KI-16.
 Findings on the first build, fixed in the release build:
 - Two of the 25 surfaces were placeholders the browser exported before decoding (not imported buffers); the first build
   fenced imported surfaces only, so 1,190 of 15,795 pictures were copied unfenced. The second build fences every surface
-  whose buffer the client holds. Correction (PC, 2026-12-04 00:22): these were not most of the 43. Matching each flash
+  whose buffer the client holds. Correction (2026-12-04 07:22): these were not most of the 43. Matching each flash
   to the copies that ended 60 ms before to 25 ms after it, 34 of the 43 had a busy picture's unfenced copy near, 8 only
   a never-fenced surface's copy, 1 only fenced copies; across runs the never-fenced surface count varied (1 to 3) and
   the flash count did not follow it.
@@ -37,11 +37,11 @@ Findings on the first build, fixed in the release build:
   struck twice (five fences reached vgem's expiry: "signal ... failed: Connection timed out", and one was released by
   the watchdog 9.9 s after its attach, because the watchdog runs on the output thread, the thread that was blocked).
 
-First-build soak, S1-S6 (2026-12-03 23:35 - 2026-12-04 00:22, 2290-2655 each, a fresh Chrome per run): flashes 49, 43,
+First-build soak, S1-S6 (2026-12-04 06:35-07:22, 2290-2655 each, a fresh Chrome per run): flashes 49, 43,
 42, 66, 42, 44; dropped 2.5-3.4 %; nine 10 s freezes in 37 minutes of video, every one an unfenced copy of a busy
 picture (bug B); 0 failed; kernel memory flat (SUnreclaim 125.2-125.7 MB).
 
-## Second build (commit d746e25, the code of 4.6.0-rc1), 2026-12-04 00:22-01:26
+## Second build (commit d746e25; 4.6.0-rc1 is c62f028, the same code with the fence on by default), 2026-12-04 07:22-08:26
 
 Same board, page, recorder and judge; position 2290-2655 (370 s of AV1); a fresh Chrome per run. B3 and T1-T6 run build
 2 (sha256 1d29335c...); R1 and N1 run rc1 (sha256 e0541c86..., commit c62f028) with `RKVA_FENCE` unset, i.e. the
@@ -75,7 +75,7 @@ default; N1 starts in AV1 (`nolead=1`, no VP9 lead-in). "Near" = a copy ending 6
 - Not tested: film grain streams, Chromium, other streams than itag 401, 1080p, two videos at once, a Chrome process
   older than one run, a boot without vgem. Nobody watched the screen; the counts come from the recorder.
 
-## Third build (commit 90900c1, 4.6.0-rc2, the code of 5.0.0), 2026-12-05 01:24-02:43
+## Third build (commit 90900c1, 4.6.0-rc2, the code of 5.0.0), 2026-12-05 08:24-09:43
 
 vgem refuses a WRITE fence while GPU jobs still read the buffer (the busy pictures above). This build then fences the
 buffer through the dma-buf sync-file interface: snapshot the readers (EXPORT_SYNC_FILE), attach the vgem fence as a
@@ -128,13 +128,15 @@ Plaid Pi's MPP `+pd36` was installed: the +pd35 build plus a parser fix that rem
   3x test catches, not an unfinished copy. Not checked by eye.
 - All A-B-A patterns (stale or not, the recorder's raw count): 884 in B4, 461-498 in Q1-Q7, 250-260 in P1-P3, where
   fewer dropped frames mean fewer repeats.
-- With +pd36 the busy pictures fall from about 165 a run to 89-98 at 120 Hz and 28 at 60 Hz (the decoder keeps further
+- With +pd36 (an MPP build that is not published yet) the busy pictures fall from about 165 a run to 89-98 at 120 Hz and 28 at 60 Hz (the decoder keeps further
   ahead), drops fall to 0.8-0.9 % (none in the eagle) and the media keeps 0.998-0.999 of real time.
-- By eye, 04:42-04:49, at the board: a desktop launcher with the measured Chrome command line, a throwaway profile,
+- By eye, 2026-12-05 11:42-11:49, at the board, on the rc2 binary: a desktop launcher with the measured Chrome command line, a throwaway profile,
   the whole 2290-2655 cut, sound on, +pd36, 120 Hz, no recorder. Verdict: no flicker in either scene ("no flicker
   with fix on", given during the eagle; asked later about the snow: "the snow looked clean too"). That viewing's
   numbers: 214 of 22,041 frames dropped (1.0 %; eagle 0, snow 212), no stall, 22,800 fences attached, 88 busy
-  pictures all fenced through a sync file (readers p50 7 µs, max 1.4 ms), 0 failed, late, broken or cut short.
+  pictures all fenced through a sync file (readers p50 7 µs, max 1.4 ms), 0 failed, late, broken or cut short. The
+  fence counts here and above come from the driver's summary line, written every 600 pictures, so the last pictures of
+  each decoder are not in them.
 - Not tested: VP9 on the import path, which the fence does not cover (720 copies a run in the 20 s VP9 lead-in, on 23
   surfaces, no flash near any of them); film grain streams; Chromium; streams other than itag 401; 1080p; a boot
   without vgem. Nobody watched the screen during the recorder runs; their counts come from the recorder.
