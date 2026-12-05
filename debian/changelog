@@ -1,7 +1,8 @@
 rockchip-vaapi (5.0.0-1) resolute; urgency=medium
 
-  * Release 5.0.0 Number Nine "Imagine 128": AV1 in Chrome and Chromium
-    no longer flashes a band of an older picture in demanding scenes (KI-16).
+  * Release 5.0.0 Number Nine "Imagine 128": AV1 in Chrome no longer
+    flashes a band of an older picture in demanding scenes (KI-16). Chromium
+    takes the same path but was not run.
     The browser composites each decoded picture from its own buffer without
     waiting for it; the driver copies the picture into that buffer after
     vaEndPicture has returned, and in heavy 4K60 scenes the copy could still
@@ -10,9 +11,10 @@ rockchip-vaapi (5.0.0-1) resolute; urgency=medium
     and signals it once the copy has landed, so the GPU, the compositor and
     the display controller wait for the copy on their side. Measured on an
     Orange Pi 5 Plus (Chrome 158, YouTube 4K60 AV1, 3840x2160@120, scanout
-    recorder): flashes of an old picture in a six-minute stretch of hard
-    scenes 267 without the fence, 0 or 1 with it (seven runs), no frames
-    lost, no freeze, kernel memory flat.
+    recorder, Plaid Pi's MPP +pd35): flashes of an old picture in a
+    six-minute stretch of hard scenes 267 without the fence, 0 or 1 with it
+    (seven runs); dropped frames 2.6-2.8 % with the fence against 2.7 %
+    without; no freeze; kernel memory flat.
   * A buffer the browser's GPU jobs are still reading when its next picture
     is submitted (under 1 % of pictures; vgem refuses a fence then) gets its
     fence through the dma-buf sync-file interface (Linux 6.0+): the driver
@@ -21,15 +23,20 @@ rockchip-vaapi (5.0.0-1) resolute; urgency=medium
     and the copy waits only for the readers of the snapshot. In the board
     runs every such picture (1,152 in seven runs) was fenced this way.
   * The fence comes from the kernel's vgem driver. It is on wherever a vgem
-    render node exists (RKVA_FENCE=auto, the default); RKVA_FENCE=off turns it
-    off, RKVA_FENCE=vgem asks for it explicitly. vgem must be loaded before
-    the browser starts (modprobe vgem, or the image loads it at boot).
-  * RGA copies (the 10-bit NV15 -> P010 lane, RKVA_RGA_COPY=1) now wait for
-    every fence on the destination, the GPU's read fences included; until now
-    they asked for the write fences only and could overwrite a buffer the GPU
-    was still sampling.
-  * Nothing changes for clients that wait on their pictures (Firefox, mpv,
-    FFmpeg) or for H.264, HEVC, VP8 and VP9.
+    render node exists (RKVA_FENCE unset, auto or vgem); RKVA_FENCE=off, or
+    any other value, turns it off. vgem must be loaded before the browser
+    starts: INSTALL.md shows how, now and at every boot. Kernels built
+    without CONFIG_DRM_VGEM (Armbian's 6.1 vendor kernel for RK3588 is one)
+    need the module built first; without it the driver works as 4.5.0 did.
+  * RGA copies (the 10-bit NV15 -> P010 lane, RKVA_RGA_COPY=1): with the
+    fence off they now wait for every fence on the destination, the GPU's
+    read fences included (until now they asked for the write fences only);
+    with the fence on they take no in-fence, and a copy into a buffer the
+    client holds waits for its GPU readers first (bounded). Not measured:
+    the board runs were 8-bit and used the CPU copy.
+  * Clients that wait on their pictures (Firefox, mpv, FFmpeg) and H.264,
+    HEVC, VP8 and VP9 take the 4.5.0 path apart from the RGA in-fence above;
+    they were not re-measured for this release.
   * Vendor string: Rockchip MPP VA-API Driver 5.0.0 Number Nine "Imagine 128"
     (defcom5). Named after Number Nine's Imagine 128 of 1994, generally called
     the first 128-bit graphics card.
