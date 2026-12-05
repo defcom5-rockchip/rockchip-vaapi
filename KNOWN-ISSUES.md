@@ -417,9 +417,9 @@ https://github.com/defcom5-rockchip/mpp/releases/tag/pd35.
 ## KI-16: AV1 in Chrome/Chromium — a band of an old frame mid-stream when the browser runs out of decoded pictures — FIXED in v4.6.0
 
 **Status:** fixed in v4.6.0 (a dma-buf write fence, below) · start-up flicker fixed in 3.5.0 · the mid-stream case
-measured on 4.5.0's import path 2026-12-02 and its fix measured 2026-12-03/04 (first build: 267 → 43 flashes in the
-same stretch; second build, the code of 4.6.0-rc1: 250 → 21–40 per six-minute run in eight runs, no frames lost, no
-freeze; details in `evidence/2026-12-03-write-fence/`)
+measured on 4.5.0's import path 2026-12-02 and its fix measured 2026-12-03 to 12-05 (4.6.0: 267 flashes per six-minute
+run of hard scenes without the fence, 0–1 with it in seven runs, no frames lost, no freeze; the two earlier builds left
+43 and 21–40; details in `evidence/2026-12-03-write-fence/`)
 
 Chrome and Chromium never wait for a picture they decoded: they sync each surface once, when they import it, and
 composite its dma-buf whenever the picture is due; vaapi_wrapper.cc even notes that vaEndPicture "should not be
@@ -470,8 +470,8 @@ written it shows the surface's previous content (or green on a surface's first u
   itself waits for nothing while its fence is on the buffer (vgem attaches a write fence only while nothing else is
   pending on the buffer, so a successful attach proves the buffer quiescent; later GPU reads queue behind it). A
   picture whose attach finds GPU jobs still reading the buffer's previous picture (vgem refuses with `-EBUSY`; 0.6–0.8 %
-  of pictures in Chrome) gets its fence through the dma-buf's sync-file interface instead (Linux 6.0+, from
-  4.6.0-rc2): the driver takes a snapshot of those readers (`DMA_BUF_IOCTL_EXPORT_SYNC_FILE`), attaches its vgem fence
+  of pictures in Chrome) gets its fence through the dma-buf's sync-file interface instead (Linux 6.0+): the
+  driver takes a snapshot of those readers (`DMA_BUF_IOCTL_EXPORT_SYNC_FILE`), attaches its vgem fence
   as a READ fence (vgem allows that while only readers are pending) and imports everything back as WRITE fences
   (`DMA_BUF_IOCTL_IMPORT_SYNC_FILE`); later GPU reads then wait for the copy, and the copy waits for the snapshot's
   readers only, which were submitted before the fence existed and so cannot wait on one this driver signals later.
@@ -494,7 +494,15 @@ written it shows the surface's previous content (or green on a surface's first u
   with the fence, 3.0 % without; no stall over 0.5 s in 49 minutes of video; 0 failed, 0 late, 0 expired; kernel
   memory flat. What it leaves is the busy pictures: 0.6–0.8 % of pictures find GPU jobs still reading the buffer at
   attach and are copied unfenced, and about 1 in 5 of them flashes (183 of the 202 flashes in the six runs had such a
-  copy in the window). 4.6.0-rc2 fences those as well, through the sync-file path above; its board run is pending.
+  copy in the window). 4.6.0 (the code of 4.6.0-rc2) fences those as well, through the sync-file path above. Its runs
+  (2026-12-05, the same stretch, page and recorder, a fresh Chrome per run): stale-band flashes 267 with the fence off;
+  0, 0, 0, 1, 1, 0 and 0 in seven runs with it on (the last starting in AV1); all 1,152 busy pictures fenced through a
+  sync file, none unfenced (Chrome's GPU reads carry READ fences, as the path needs); the copy's wait for those readers
+  6–7 µs in the typical case, 7.7 ms at most, never at its 40 ms bound; dropped frames 2.6–2.8 % with the fence, 2.7 %
+  without; no stall over 0.5 s; kernel memory flat. The two flashes left had only fenced copies near them and were
+  small: each repeated the picture just before the previous one and differed little from it, while the fence-off
+  flashes show pictures up to 14 screen updates old and differ far more. Most likely a repeated frame that the
+  recorder's test catches, not an unfinished copy (not checked by eye).
   Needs `vgem` loaded before the browser starts (Chromium's GPU
   sandbox lists the render nodes at start); without it the driver logs "no vgem render node" and behaves as 4.5.0.
   `RKVA_FENCE=off` restores 4.5.0. Not covered: a stream with film grain (the fence goes on the display surface there,

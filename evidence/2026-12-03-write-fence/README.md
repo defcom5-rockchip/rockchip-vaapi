@@ -74,13 +74,61 @@ default; N1 starts in AV1 (`nolead=1`, no VP9 lead-in). "Near" = a copy ending 6
 - Not tested: film grain streams, Chromium, other streams than itag 401, 1080p, two videos at once, a Chrome process
   older than one run, a boot without vgem. Nobody watched the screen; the counts come from the recorder.
 
-## Third build (4.6.0-rc2): busy pictures fenced through a sync file -- board runs pending
+## Third build (commit 90900c1, 4.6.0-rc2, the code of 4.6.0), 2026-12-05 01:24-02:43
 
-vgem refuses a WRITE fence while GPU jobs still read the buffer (the busy pictures above). rc2 then fences the buffer
-through the dma-buf sync-file interface: snapshot the readers (EXPORT_SYNC_FILE), attach the vgem fence as a READ fence
-(vgem checks only for pending WRITE fences then; PC's vgemfence step 13a, PASS on this board 2026-12-03), export
-everything and import it back as WRITE fences (IMPORT_SYNC_FILE). Later GPU reads wait for the copy; the copy waits for
-the snapshot only. Driver log: the busy line ends "fenced through a sync file" instead of "unfenced", the copy line
-carries `readers_us=` (its wait for the snapshot) and still ends in ` fenced`; the summary line adds the count and how
-many of those waits hit the 40 ms bound. `sffence` (handoff 2026-12-03, files/plaid-v8/) checks the kernel side of the
-sequence with a vgem READ fence standing in for the GPU reader.
+vgem refuses a WRITE fence while GPU jobs still read the buffer (the busy pictures above). This build then fences the
+buffer through the dma-buf sync-file interface: snapshot the readers (EXPORT_SYNC_FILE), attach the vgem fence as a
+READ fence (vgem checks only for pending WRITE fences then), export everything and import it back as WRITE fences
+(IMPORT_SYNC_FILE). Later GPU reads wait for the copy; the copy waits for the snapshot only. Driver log: the busy line
+ends "fenced through a sync file" instead of "unfenced", the copy line carries `readers_us=` (its wait for the
+snapshot) and still ends in ` fenced`; the summary line adds the count and how many of those waits hit the 40 ms bound.
+
+Kernel side first, no display: `sffence.c` (this folder) runs the same ioctl sequence with a vgem READ fence standing
+in for the GPU reader and checks each step: a direct WRITE attach is refused, the READ attach is accepted, a reader
+added after the import waits for our fence, the snapshot signals when the old reader ends while the new reader still
+waits, the buffer is idle once both are signalled, and the next direct attach is accepted. On this board (kernel
+6.1.191-vendor-rk35xx): PASS 17/17 on a Panthor buffer (`BO_CREATE`, like Chrome's imported buffers) and on a
+rockchip-drm dumb buffer (like the placeholders). The sequence costs the decoder 24.8 µs per busy picture on the
+Panthor buffer (41.1 µs at most in 200 rounds), 7.3 µs (9.0 µs) on the dumb buffer.
+
+Board runs: same board, page, recorder and judge as the second build; position 2290-2655; a fresh Chrome per run;
+driver sha256 5724243f... with `RKVA_FENCE` unset, except B4 (`off`). Q7 starts in AV1 (`nolead=1`). P1-P3 ran after
+Plaid Pi's MPP `+pd36` was installed: the +pd35 build plus a parser fix that removes most of the heavy-scene drops
+(MPP stepped over the tile data one byte per call before each AV1 job) and three upstream AV1 fixes; not published on
+2026-12-05. P3 with the display at 3840x2160@60. Readers = the copy's wait for the snapshot, p50 / p90 / max. Dropped
+= Chrome's counter over the AV1 stretch (about 22,210 frames); longest stall from the media clock.
+
+| Run | MPP | Fence | Flashes | Busy, fenced through a sync file | Busy, unfenced | Readers (µs) | Dropped | Longest stall |
+|---|---|---|---|---|---|---|---|---|
+| B4 | +pd35 | off | 267 | | | | 594 (2.7 %) | 0.50 s |
+| Q1 | +pd35 | default | 0 | 162 | 0 | 7 / 11 / 3,357 | 617 (2.8 %) | 0.50 s |
+| Q2 | +pd35 | default | 0 | 173 | 0 | 7 / 11 / 27 | 572 (2.6 %) | 0.50 s |
+| Q3 | +pd35 | default | 0 | 158 | 0 | 6 / 11 / 15 | 583 (2.6 %) | 0.50 s |
+| Q4 | +pd35 | default | 1 | 165 | 0 | 6 / 10 / 4,536 | 601 (2.7 %) | 0.50 s |
+| Q5 | +pd35 | default | 1 | 171 | 0 | 6 / 11 / 36 | 602 (2.7 %) | 0.50 s |
+| Q6 | +pd35 | default | 0 | 161 | 0 | 6 / 11 / 7,683 | 574 (2.6 %) | 0.25 s |
+| Q7 | +pd35 | default, no lead-in | 0 | 162 | 0 | 7 / 11 / 15 | 571 (2.6 %) | 0.25 s |
+| P1 | +pd36 | default | 2 | 98 | 0 | 7 / 10 / 15 | 210 (0.9 %) | 0.00 s |
+| P2 | +pd36 | default | 0 | 89 | 0 | 7 / 11 / 13 | 196 (0.9 %) | 0.00 s |
+| P3 | +pd36, 60 Hz | default | 0 | 28 | 0 | 6 / 10 / 15 | 181 (0.8 %) | 0.00 s |
+
+- The path works as designed: all 1,152 busy pictures of Q1-Q7 were fenced through a sync file, none unfenced, no
+  sync-file error. Chrome's GPU reads carry READ fences, which the READ attach needs.
+- The copy waited 6-7 µs for the snapshot's readers in the typical case: the old reader had nearly always finished.
+  Three waits were long (3.4, 4.5 and 7.7 ms); none reached the 40 ms bound. No reader wait broken, no cycle break,
+  no copy over 100 ms.
+- Per fenced run: 22,800 fences attached, 0 failed, 0 released late, 0 fence signal errors. Kernel memory flat
+  between runs (SUnreclaim 128.8-129.5 MB over the eleven runs); no new AV1 decoder timeouts.
+- No frame cost: 2.6-2.8 % dropped with the fence, 2.7 % without; the media played at 0.992-0.994 of real time either
+  way.
+- The four flashes left (Q4, Q5, two in P1) had only fenced copies near (60 ms before to 25 ms after). Each band
+  differed from the previous frame by 0.9-6.7 and matched the picture one flip further back; B4's flashes differed by a
+  median of 16.7 (smallest 6.5) and matched pictures 1 to 14+ flips back. Most likely a repeated or late frame that the
+  3x test catches, not an unfinished copy. Not checked by eye.
+- All A-B-A patterns (stale or not, the recorder's raw count): 884 in B4, 461-498 in Q1-Q7, 250-260 in P1-P3, where
+  fewer dropped frames mean fewer repeats.
+- With +pd36 the busy pictures fall from about 165 a run to 89-98 at 120 Hz and 28 at 60 Hz (the decoder keeps further
+  ahead), drops fall to 0.8-0.9 % (none in the eagle) and the media keeps 0.998-0.999 of real time.
+- Not tested: VP9 on the import path, which the fence does not cover (720 copies a run in the 20 s VP9 lead-in, on 23
+  surfaces, no flash near any of them); film grain streams; Chromium; streams other than itag 401; 1080p; a boot
+  without vgem. Nobody watched the screen; the counts come from the recorder.

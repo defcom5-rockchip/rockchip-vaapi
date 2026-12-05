@@ -11,14 +11,15 @@ rockchip-vaapi (4.6.0-1) resolute; urgency=medium
     the display controller wait for the copy on their side. Measured on an
     Orange Pi 5 Plus (Chrome 158, YouTube 4K60 AV1, 3840x2160@120, scanout
     recorder): flashes of an old picture in a six-minute stretch of hard
-    scenes 250 without the fence, 21 to 40 with it (eight runs), no frames
+    scenes 267 without the fence, 0 or 1 with it (seven runs), no frames
     lost, no freeze, kernel memory flat.
   * A buffer the browser's GPU jobs are still reading when its next picture
     is submitted (under 1 % of pictures; vgem refuses a fence then) gets its
     fence through the dma-buf sync-file interface (Linux 6.0+): the driver
     takes a snapshot of those readers, adds its fence as a read fence and
     imports everything back as write fences, so later reads wait for the copy
-    and the copy waits only for the readers of the snapshot.
+    and the copy waits only for the readers of the snapshot. In the board
+    runs every such picture (1,152 in seven runs) was fenced this way.
   * The fence comes from the kernel's vgem driver. It is on wherever a vgem
     render node exists (RKVA_FENCE=auto, the default); RKVA_FENCE=off turns it
     off, RKVA_FENCE=vgem asks for it explicitly. vgem must be loaded before
@@ -30,7 +31,7 @@ rockchip-vaapi (4.6.0-1) resolute; urgency=medium
   * Nothing changes for clients that wait on their pictures (Firefox, mpv,
     FFmpeg) or for H.264, HEVC, VP8 and VP9.
 
- -- defcom5-rockchip <286489597+defcom5-rockchip@users.noreply.github.com>  Fri, 04 Dec 2026 07:01:05 +0000
+ -- defcom5-rockchip <286489597+defcom5-rockchip@users.noreply.github.com>  Sat, 05 Dec 2026 11:01:55 +0000
 
 rockchip-vaapi (4.5.0-1) resolute; urgency=medium
 
