@@ -2261,7 +2261,7 @@ static void assign_mpp_frame(MppFrame frame, RKContext *c, RKDriver *d)
     /* an imported surface: the copy writes the client's dma-buf, which wants its CPU access announced (MPP's fd of
        the buffer is valid while we hold dbuf) */
     int sync_fd = (dbuf && s->imported) ? mpp_buffer_get_fd(dbuf) : -1;
-    bool live = fence_live();
+    bool live = fence_live() && c->coding == MPP_VIDEO_CodingAV1;   /* fences are AV1-only; other codecs keep 4.5.0's path */
     long long readers_us = -1;
     if (fenced && snap >= 0) {
         /* fenced through a sync file because GPU jobs still read the buffer at attach: wait for exactly those.  They
