@@ -847,15 +847,23 @@ static VAStatus surface_import(RKSurface *surf, const RkImport *im, int hs, int 
         return VA_STATUS_ERROR_INVALID_PARAMETER;
     }
     VAStatus st = VA_STATUS_SUCCESS;
-    /* a dma-buf answers the sync ioctl and tells its size to lseek; anything else is not DRM PRIME memory */
+    /* a dma-buf answers the dma-buf ioctls and tells its size to lseek; anything else is not DRM PRIME memory.
+       EXPORT_SYNC_FILE (Linux 6.0+) answers at once; SYNC START would wait for the buffer's write fences, ours
+       included, when the client re-imports a buffer we still fence.  Kernels without it get the old probe. */
+    struct dma_buf_export_sync_file xs = { .flags = DMA_BUF_SYNC_READ, .fd = -1 };
     struct dma_buf_sync probe = { .flags = DMA_BUF_SYNC_START | DMA_BUF_SYNC_READ };
+    bool is_dmabuf = ioctl(fd, DMA_BUF_IOCTL_EXPORT_SYNC_FILE, &xs) == 0;
+    if (is_dmabuf) close(xs.fd);
+    else if (ioctl(fd, DMA_BUF_IOCTL_SYNC, &probe) == 0) {
+        is_dmabuf = true;
+        probe.flags = DMA_BUF_SYNC_END | DMA_BUF_SYNC_READ;
+        ioctl(fd, DMA_BUF_IOCTL_SYNC, &probe);
+    }
     off_t end = -1;
-    if (ioctl(fd, DMA_BUF_IOCTL_SYNC, &probe) != 0) {
+    if (!is_dmabuf) {
         LOG("CreateSurfaces: import refused: fd %d is not a dma-buf (errno %d)", im->fd, errno);
         st = VA_STATUS_ERROR_UNSUPPORTED_MEMORY_TYPE;
     } else {
-        probe.flags = DMA_BUF_SYNC_END | DMA_BUF_SYNC_READ;
-        ioctl(fd, DMA_BUF_IOCTL_SYNC, &probe);
         end = lseek(fd, 0, SEEK_END);
     }
     uint64_t real = end > 0 ? (uint64_t)end : im->size;            /* what gets mapped */
