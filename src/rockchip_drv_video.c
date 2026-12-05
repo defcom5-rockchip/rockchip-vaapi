@@ -328,6 +328,7 @@ static unsigned g_ctx_life;   /* source of RKContext.life */
 #define PACE_CAP_START_MS 1500 /* for a decoder's first 4 pictures: MPP's info change and buffer allocation put the
                                  first output up to 133 ms after mpp_init at 4K (mpv, 53 starts) */
 #define PACE_SUMMARY 600      /* paced pictures per "pace:" summary line */
+#define FENCE_IMPORT_TRIES 3  /* out-of-memory vgem imports tolerated per surface before it goes unfenced */
 #define FENCE_DEFAULT 1       /* RKVA_FENCE unset: 1 = auto (fences wherever a vgem node exists, silently off elsewhere), 0 = off */
 #define FENCE_LATE_MS 500     /* write fence: a picture whose output never came is released after this (watchdog) */
 #define FENCE_SUMMARY 600     /* fences attached per "fence:" summary line */
@@ -430,7 +431,9 @@ typedef struct {
     int          vg_hfd1;        /* fd + 1 the handle lives on */
     unsigned     vg_epoch;       /* that fd's epoch (RKContext.vg_epoch); another epoch = the handle died with its fd */
     int          vg_prime_fd;    /* the prime_fd the handle was imported from (surface_grow changes it) */
-    bool         vg_bad;         /* vgem refused to import the buffer: no fences on this surface, never retried */
+    bool         vg_bad;         /* vgem cannot import the buffer: no fences on this surface (set at once, or after
+                                    FENCE_IMPORT_TRIES out-of-memory failures) */
+    uint8_t      vg_tries;       /* out-of-memory import failures so far */
     bool         vg_busy;        /* busy at attach and the sync-file path failed too: this gen's copy runs unfenced */
     int          vg_snap1;       /* busy at attach, fenced through a sync file: fd + 1 of a sync_file of the GPU readers
                                     the buffer had then (the copy waits for exactly those); 0 = none */
@@ -1131,11 +1134,13 @@ static void fence_attach(RKContext *c, RKDriver *d, VAContextID cid, VASurfaceID
     if (!s->vg_handle) {
         struct drm_prime_handle ph = { .fd = s->prime_fd };
         if (ioctl(vfd, DRM_IOCTL_PRIME_FD_TO_HANDLE, &ph) != 0) {
-            int e = errno;
-            bool passing = e == EMFILE || e == ENFILE || e == ENOMEM || e == EINTR || e == EAGAIN;
-            if (!passing) s->vg_bad = true;      /* out of fds or memory may pass: try again with the next picture */
+            int e = errno;                       /* PRIME import allocates no fd and does not sleep interruptibly:
+                                                    only ENOMEM may pass */
+            bool again = e == ENOMEM && ++s->vg_tries < FENCE_IMPORT_TRIES;
+            if (!again) s->vg_bad = true;
+            c->fence_err++;
             LOG("fence: surface=0x%x: vgem cannot import the client's buffer (fd %d): %s -- %s", (unsigned)sid,
-                s->prime_fd, strerror(e), passing ? "this picture unfenced" : "no fences on this surface");
+                s->prime_fd, strerror(e), again ? "this picture unfenced" : "no fences on this surface");
             pthread_mutex_unlock(&s->lock);
             return;
         }
