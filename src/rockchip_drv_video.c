@@ -440,7 +440,7 @@ typedef struct {
     unsigned     vg_epoch;       /* that fd's epoch (RKContext.vg_epoch); another epoch = the handle died with its fd */
     int          vg_prime_fd;    /* the prime_fd the handle was imported from (surface_grow changes it) */
     bool         vg_bad;         /* vgem cannot import the buffer: no fences on this surface (set at once, or after
-                                    FENCE_IMPORT_TRIES out-of-memory failures) */
+                                    FENCE_IMPORT_TRIES ENOMEM/EINTR failures in a row) */
     uint8_t      vg_tries;       /* passing import failures (ENOMEM, EINTR) in a row */
     bool         vg_busy;        /* busy at attach and the sync-file path failed too: this gen's copy runs unfenced */
     int          vg_snap1;       /* busy at attach, fenced through a sync file: fd + 1 of a sync_file of the GPU readers
@@ -1160,8 +1160,9 @@ static void fence_attach(RKContext *c, RKDriver *d, VAContextID cid, VASurfaceID
             pthread_mutex_unlock(&s->lock);
             return;
         }
-        /* vgem gives one handle per (fd, buffer): two live surfaces of one decoder on the same dma-buf would share it,
-           and the first GEM_CLOSE would take it from the other.  Chromium imports each buffer once per pool. */
+        /* vgem gives one handle per (fd, buffer): two live surfaces of one decoder on the same dma-buf share it;
+           vg_handle_close skips the close while another surface holds it.  (Not ordered against a concurrent import
+           of the same buffer by another thread; Chromium imports each buffer once per pool.) */
         s->vg_handle = ph.handle; s->vg_hfd1 = vfd + 1; s->vg_epoch = c->vg_epoch; s->vg_prime_fd = s->prime_fd;
         s->vg_tries = 0;                         /* the tries count failures in a row */
     }
