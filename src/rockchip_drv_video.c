@@ -297,6 +297,7 @@ typedef struct {
     /* write fence (RKVA_FENCE): attached / refused busy / failed / signalled late by the watchdog / reader waits
        broken, since the last "fence:" summary line */
     unsigned        fence_ok, fence_busy, fence_err, fence_late, fence_cycle;
+    long long       fence_sweep_us;   /* the output thread's last watchdog sweep (rk_now_us) */
     unsigned        fence_sf, fence_sfcut;   /* busy buffers fenced through a sync file; their reader waits that hit the bound */
     int             vg_fd1;         /* this decoder's vgem fd + 1 (0 = none yet): its fence ids and GEM handles live and die with it */
     unsigned        vg_epoch;       /* identifies vg_fd1 across re-opens: a surface's handle is valid only while the epochs match */
@@ -2371,12 +2372,16 @@ static void *out_thread_main(void *arg) {
         } else if (r != MPP_OK && r != MPP_ERR_TIMEOUT) {
             usleep(1000);                                     /* unexpected error: do not spin */
         }
-        if (fence_live()) {                                   /* write-fence watchdog, under out_lock like every
-                                                                 routing: DestroySurfaces frees a surface's fence
-                                                                 and lock while it holds out_lock */
-            pthread_mutex_lock(&c->out_lock);
-            fence_sweep(c, d, ctx_id_of(d, c));
-            pthread_mutex_unlock(&c->out_lock);
+        /* write-fence watchdog: AV1 decoders only (no other codec attaches fences), every 100 ms (its limit is
+           500 ms), under out_lock like every routing: DestroySurfaces frees a surface's fence and lock holding it */
+        if (c->coding == MPP_VIDEO_CodingAV1 && fence_live()) {
+            long long now = rk_now_us();
+            if (now - c->fence_sweep_us >= 100000) {
+                c->fence_sweep_us = now;
+                pthread_mutex_lock(&c->out_lock);
+                fence_sweep(c, d, ctx_id_of(d, c));
+                pthread_mutex_unlock(&c->out_lock);
+            }
         }
     }
     return NULL;
