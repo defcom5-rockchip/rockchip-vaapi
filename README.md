@@ -44,7 +44,8 @@ Key features:
   private buffer (v4.5.0 "Pepper Pro", KI-23)
 - A dma-buf write fence on every buffer Chrome and Chromium import, signalled when the decoded picture has landed in it,
   so the GPU, the compositor and the display controller wait for the copy instead of showing a band of the previous
-  picture in demanding AV1 scenes (v5.0.0 "Imagine 128", KI-16; needs the kernel's `vgem` module)
+  picture in demanding AV1 scenes (v5.0.0 "Imagine 128", KI-16; measured in Chrome, Chromium takes the same path but
+  was not run; needs the kernel's `vgem` module)
 - Compatible with Firefox 128+ (VA-API PDM path, RDD process)
 - Implements the full VA-API 1.20 vtable (`__vaDriverInit_1_20`)
 
@@ -52,13 +53,14 @@ Key features:
 
 | SoC | Board (tested) |
 |-----|---------------|
-| RK3588 | Orange Pi 5 Plus (4.5.0: tested on Plaid Pi Plus 7.0, Mesa Panthor; earlier releases: a forum tester, Armbian vendor kernel); Rock 5B (should work) |
-| RK3588S | Orange Pi 5B (tested up to 4.0.0, every number in this README outside the 4.5.0 checks; 4.5.0 has not run on the 5B or with Arm's Mali driver); Orange Pi 5, Rock 5A / 5C (should work) |
+| RK3588 | Orange Pi 5 Plus (5.0.0: tested on Plaid Pi Plus 7.5, 4.5.0 on 7.0, Mesa Panthor; earlier releases: a forum tester, Armbian vendor kernel); Rock 5B (should work) |
+| RK3588S | Orange Pi 5B (tested up to 4.0.0, every number in this README outside the 4.5.0 and 5.0.0 checks; 4.5.0 and 5.0.0 have not run on the 5B or with Arm's Mali driver); Orange Pi 5, Rock 5A / 5C (should work) |
 | RK3576 | Untested (its decoder has AV1, but this driver's AV1 path has only run on RK3588) |
 | RK356x | Untested; no AV1 decoder |
 
 Kernel: a Rockchip vendor (BSP) kernel with MPP — `/dev/mpp_service` must exist. Tested on Armbian's vendor branch
-(6.1.189-vendor-rk35xx; 4.5.0 on 6.1.191-vendor-rk35xx); earlier releases also on ubuntu-rockchip 6.1.0-1027. Mainline kernels (Armbian current/edge)
+(6.1.189-vendor-rk35xx; 4.5.0 and 5.0.0 on 6.1.191-vendor-rk35xx, 5.0.0 with a `vgem` module built from that kernel's
+source); earlier releases also on ubuntu-rockchip 6.1.0-1027. Mainline kernels (Armbian current/edge)
 decode through V4L2 and have no MPP; this driver does not apply there.
 
 ## Supported codecs
@@ -130,6 +132,7 @@ Runtime:
 
 Build:
 - `libva-dev`
+- `libdrm-dev` (the `vgem` and dma-buf ioctl definitions, since 5.0.0)
 - `librockchip-mpp-dev`
 - `librga-dev` — required by default: `make` stops if librga is missing. `make RGA=no`
   builds without it, and 10-bit is then converted on the CPU.
@@ -203,10 +206,10 @@ internals, MPP integration details, and how to add support for new codecs.
 
 This fork's driver — the HEVC bitstream assembler, the AV1 path, the per-picture H.264/HEVC
 parameter sets and slice rewrites, the 10-bit export lanes, the profile advertisement and the
-test tooling, through release 4.5.0 — was designed and implemented with **Claude**, Anthropic's
+test tooling, the write fence, through release 5.0.0 — was designed and implemented with **Claude**, Anthropic's
 AI model: **Claude Opus 5.5**, **Claude Fable 5.2** and **Claude Fable 5.1** in the current work, Opus 5
 and Fable 5 earlier, each credited per commit in the `Co-Authored-By` trailers. **defcom5-rockchip** set the
-design constraints, reviewed every change and ran the tests and measurements on real hardware (for 4.5.0,
+design constraints, reviewed every change and ran the tests and measurements on real hardware (for 4.5.0 and 5.0.0,
 scripted runs that Claude drove over SSH on the maintainer's Orange Pi 5 Plus):
 the Fluster conformance suites and the release measurements on the Orange Pi 5B (RK3588S, Arm's
 Mali driver, libmali g24p0); the players (Firefox, Chromium, Chrome, mpv) on the 5B and, since
@@ -245,10 +248,14 @@ This fork (`defcom5-rockchip/rockchip-vaapi`) builds on the base driver above, a
   bit-depth guards at `vaEndPicture` and `vaSyncSurface`, `tests/va-import-surfaces*` and `tests/import-desc-test.c`;
   written by Claude (Fable 5.2) in pair sessions under the same division of work, the release by Claude (Opus 5.5).
   Board runs on the Orange Pi 5 Plus in `evidence/2026-12-01-import-surfaces/`.
+- **Write fence (v5.0.0 "Imagine 128")** — the `vgem` write fence on buffers the client holds, the sync-file path for
+  buffers the GPU is still reading, and `evidence/2026-12-03-write-fence/sffence.c`; written by Claude (Fable 5.2 and
+  Fable 5.1, the sync-file path and the release by Opus 5.5) in pair sessions under the same division of work. Board
+  runs on the Orange Pi 5 Plus in `evidence/2026-12-03-write-fence/`.
 
 These fork additions were developed with the assistance of **Claude (Opus 5.5, Fable 5.2, Fable 5.1, Fable 5 and Opus 5)** and were
 reviewed, tested, and validated on real hardware — **Orange Pi 5B (RK3588S)**, Arm's Mali driver (libmali g24p0) and, earlier, panfork
-Mesa 23, Firefox 154 VA-API; for 4.5.0 the **Orange Pi 5 Plus (RK3588)** with Mesa Panthor — by **defcom5-rockchip** (for 4.5.0,
+Mesa 23, Firefox 154 VA-API; for 4.5.0 and 5.0.0 the **Orange Pi 5 Plus (RK3588)** with Mesa Panthor — by **defcom5-rockchip** (for 4.5.0 and 5.0.0,
 scripted runs that Claude drove over SSH on the maintainer's board). (The base-driver validation credit
 above belongs to Eduardo García-Mádico Portabella; it does not cover these fork additions.)
 
@@ -317,8 +324,8 @@ Chromium compositing a buffer whose copy is still running in a demanding scene (
 is closed in 5.0.0 by a dma-buf write fence: before an AV1 picture goes to MPP the driver attaches a `vgem` fence to the
 buffer the picture will land in and signals it when the copy is done, so the GPU, the compositor and the display
 controller wait for the picture on their side (`RKVA_FENCE`, on wherever a `vgem` render node exists; `off` restores
-4.5.0). Only buffers the client holds are fenced; clients that wait on their pictures (Firefox, mpv, FFmpeg) see no
-change.
+4.5.0's picture path). Only buffers the client holds are fenced; clients that wait on their pictures (Firefox, mpv,
+FFmpeg) take the 4.5.0 path apart from the RGA in-fence (see the 5.0.0 changelog).
 
 ### Environment switches
 
@@ -335,7 +342,7 @@ unless a value is listed.
 | `RKVA_PACE=n` (0–7) | 2 | AV1 pacing depth for clients that never wait on a picture; `0` = off | Chromium old-picture/green flashes |
 | `RKVA_PACE_START=n` (0–64, or `all`) | 25 | shown pictures a new decoder decodes before vaEndPicture returns; `all` = every picture | start/switch flicker vs dropped frames |
 | `RKVA_PACE_START_MS=n` (≤ 10000) | 0 | the start window also lasts at least this long | slow starts |
-| `RKVA_FENCE=auto`/`vgem`/`off` | auto | a dma-buf write fence on each buffer the client holds (Chrome/Chromium import theirs), signalled when the picture has landed, so GPU and compositor wait for the copy; needs the kernel's `vgem` module loaded before the browser starts (`modprobe vgem`); `off` = the 4.5.0 behaviour | AV1 flicker in demanding scenes (KI-16) |
+| `RKVA_FENCE=auto`/`vgem`/`off` | auto | a dma-buf write fence on each buffer the client holds (Chrome/Chromium import theirs), signalled when the picture has landed, so GPU and compositor wait for the copy; needs the kernel's `vgem` module loaded before the browser starts (`modprobe vgem`); `auto` and `vgem` are the same, `off` or any other value = the 4.5.0 behaviour | AV1 flicker in demanding scenes (KI-16) |
 | `RKVA_AV1_NO_DEFER` | off | never use MPP's deferred refresh (always re-decode) | to compare with other MPP builds |
 | `RKVA_RGA_P010=0` / `RKVA_RGA_COPY=1` | RGA for 10-bit, CPU for 8-bit | choose the copy engine | RGA problems |
 | `RKVA_AV1_WRITER_DEBUG=1`/`2`, `RKVA_DUMP_AV1=file` | off | AV1 bit-writer warnings / dump the stream sent to MPP | AV1 stream problems |
