@@ -2199,6 +2199,15 @@ static void assign_mpp_frame(MppFrame frame, RKContext *c, RKDriver *d)
     VASurfaceID sid     = (VASurfaceID)raw_pts;
     RKSurface  *s       = sid ? surface_by_id(d, sid) : NULL;
 
+    if (!s && ((uint64_t)raw_pts >> 32)) {
+        /* a tagged AV1 picture whose surface is gone (destroyed in flight): the FIFO below would write it into
+           whatever surface heads the queue, and wait there on that surface's own fence */
+        if (c->dq_head != c->dq_tail && c->decode_queue[c->dq_head] == sid)
+            c->dq_head = (c->dq_head + 1) & 63;
+        LOG("assign_mpp_frame: PTS=0x%llx: its surface is gone, dropped", (unsigned long long)raw_pts);
+        mpp_frame_deinit(&frame);
+        return;
+    }
     if (!s) {
         if (c->dq_head != c->dq_tail) {
             sid = c->decode_queue[c->dq_head];
