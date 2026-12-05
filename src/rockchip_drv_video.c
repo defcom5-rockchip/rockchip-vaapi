@@ -71,8 +71,9 @@ struct dma_buf_import_sync_file { __u32 flags; __s32 fd; };
  * buffer, the GPU's read fences included; SYNC_READ returned only the write
  * fences, so until 4.5.0 the RGA could overwrite a buffer the GPU was still
  * sampling.
- * `no_infence`: fence mode (RKVA_FENCE, see "write fence" below).  Then no
- * in-fence at all: the export could hand the RGA one of our own write fences
+ * `no_infence`: a fenced copy, or an AV1 copy into a buffer the client holds
+ * in fence mode (RKVA_FENCE, see "write fence" below).  Then no in-fence at
+ * all: the export could hand the RGA one of our own write fences
  * to wait on (ours, or one a GPU reader of this buffer is queued behind),
  * which only our output thread signals; the wait for the buffer's readers is
  * done before the copy in that mode (assign_mpp_frame). */
@@ -959,7 +960,8 @@ static void import_cpu_access(int fd, bool begin) {
  *    sync-file ioctls, a pending WRITE fence) the picture takes an unfenced copy, counted and logged per picture.
  *  - An UNFENCED copy into a client's buffer still has to wait for the buffer's GPU readers, but never unbounded: a
  *    reader may itself be waiting on one of our fences on another buffer, which only this output thread signals, after
- *    this copy -- a cycle, measured as a 10 s stall until vgem's own expiry.  In fence mode the wait is a poll() for
+ *    this copy -- a cycle, measured as a 10 s stall until vgem's own expiry.  In fence mode (AV1, output thread
+ *    running) the wait is a poll() for
  *    POLLOUT with a limit (FENCE_READER_MS); past it every pending fence of the decoder is released (a possible stale
  *    flash each, counted as fence_cycle) and the write goes on.
  *  - Fences are released on every exit: copy done (whatever it wrote), the surface re-targeted (the gen bump in
@@ -3100,6 +3102,8 @@ static void *av1_submit_thread(void *arg) {
             LOG("av1_put: decode_put_packet failed: %d", ret);
             pthread_mutex_lock(&c->out_lock);
             av1_mark_decoded_gen(d, k->sid, (uint32_t)((uint64_t)k->pts >> 32));
+            /* (a hidden KEY goes in two packets with the same generation: if only the first is refused, its fence is
+               released before the second's copy -- at worst one stale band, never a hang) */
             fence_signal_gen(d, k->sid, (uint32_t)((uint64_t)k->pts >> 32), "its packet was refused");
             pthread_mutex_unlock(&c->out_lock);
         }
