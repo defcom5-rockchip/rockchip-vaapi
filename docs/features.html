@@ -16,7 +16,7 @@
 <style>
   :root{
     --bg:#0b120f; --surface:#131d17; --surface-2:#0f1712; --border:#26332b;
-    --text:#dce5df; --muted:#8a9a90; --faint:#5f6f66;
+    --text:#dce5df; --muted:#8a9a90; --faint:#748479;
     --accent:#4cd98a; --accent-dim:#2f7f57;
     --bug:#10b445; --bug-edge:#0a7d31;
     --mono:'IBM Plex Mono',ui-monospace,'SF Mono',Menlo,Consolas,monospace;
@@ -158,7 +158,7 @@
   td .since{margin:0 1px}
   @media (max-width:560px){
     .feat>li{grid-template-columns:1fr; gap:6px}
-    .table thead{display:none}
+    .table thead{position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap}
     .table table, .table tbody, .table tr{display:block}
     .table tr{padding:11px 13px; border-bottom:1px solid var(--border)}
     .table tr:last-child{border-bottom:0}
@@ -173,7 +173,7 @@
 </head>
 <body>
 
-<div class="wrap">
+<main class="wrap">
 
   <header>
     <nav class="top" aria-label="Site">
@@ -215,12 +215,12 @@
       <tbody>
         <tr><td>H.264</td><td>Constrained Baseline, Main, High (8-bit)</td><td><span class="since">1.0</span></td><td>B-frames right through seeks <span class="since">2.1.2</span>; scaling matrices, interlaced streams (weaved) and CAVLC multi-slice pictures <span class="since">4.0.0</span>. JVT-AVC_V1: 111 of 135 vectors bit-exact. JVT-FR-EXT: 48 of 48 in hardware; its other 21 vectors are 4:2:2, which FFmpeg decodes in software.</td></tr>
         <tr><td>H.264</td><td>High 10</td><td><span class="since">2.1.3</span></td><td>Both High 10 conformance vectors bit-exact through FFmpeg <span class="since">4.0.0</span>.</td></tr>
-        <tr><td>HEVC</td><td>Main</td><td><span class="since">2.1.0</span></td><td>Slice headers with SPS-level reference sets and per-picture scaling lists <span class="since">4.0.0</span>. JCT-VC-HEVC_V1: 141 of 147; the rest are hardware limits or vectors FFmpeg's own decoder fails too.</td></tr>
+        <tr><td>HEVC</td><td>Main</td><td><span class="since">2.1.0</span></td><td>Slices that use SPS-level reference sets are rewritten with inline sets, and the PPS is rebuilt per picture with the stream's scaling lists <span class="since">4.0.0</span>. JCT-VC-HEVC_V1: 141 of 147; the rest are hardware limits or vectors FFmpeg's own decoder fails too.</td></tr>
         <tr><td>HEVC</td><td>Main 10</td><td><span class="since">2.1.3</span></td><td>Decodes and displays without a copy in mpv and Firefox.</td></tr>
         <tr><td>VP8</td><td>Versions 0–3</td><td><span class="since">1.0</span></td><td>Offered since the original driver; not part of our conformance runs.</td></tr>
-        <tr><td>VP9</td><td>Profile 0 (8-bit)</td><td><span class="since">1.0</span></td><td>Widths that are not a multiple of 16 (2970×2160 Academy-ratio masters) display correctly <span class="since">2.0.0</span>.</td></tr>
+        <tr><td>VP9</td><td>Profile 0 (8-bit)</td><td><span class="since">1.0</span></td><td>Widths that are not a multiple of 16 (2970×2160 Academy-ratio masters) display correctly <span class="since">2.0.0</span>, first shipped in the 1.0.11 VP9-alignment build.</td></tr>
         <tr><td>VP9</td><td>Profile 2 (10-bit)</td><td><span class="since">2.1.3</span></td><td>Decodes and displays without a copy.</td></tr>
-        <tr><td>AV1</td><td>Main, 8- and 10-bit</td><td><span class="since">3.0.0</span></td><td>Fluster: 215 of 242 libaom vectors and 34 of 36 Chromium vectors match the reference checksums. Most misses are tiny frames and spatial layers that the decoder itself gets wrong; KI-13 lists them all.</td></tr>
+        <tr><td>AV1</td><td>Main, 8- and 10-bit</td><td><span class="since">3.0.0</span></td><td>Fluster, with Plaid Pi's MPP <code>+pd35</code>: 215 of 242 libaom vectors and 34 of 36 Chromium vectors match the reference checksums (213 and 31 with older MPP builds, which do not apply film grain). Most misses are tiny frames and spatial layers that the decoder itself gets wrong; KI-13 lists them all.</td></tr>
       </tbody>
     </table></div>
   </section>
@@ -234,25 +234,25 @@
       <li><span class="since">2.1.5</span><div><b>10-bit in Chrome.</b> Surfaces report the bit depth they were created with before the first picture lands, which ended Chrome's green 10-bit HEVC and VP9 picture.</div></li>
       <li><span class="since">3.5.0</span><div><b>Clean AV1 starts in Chrome and Chromium.</b> No green or old frames at playback start and at YouTube quality steps: none in 10 measured first plays, with Plaid Pi's MPP.</div></li>
       <li><span class="since">4.5.0</span><div><b>No frozen picture at a codec switch.</b> When YouTube moves a video from VP9 to AV1 partway through, the browser hands the driver new buffers; the driver now writes into them.</div></li>
-      <li><span class="since">5.0.0</span><div><b>No band of an old frame in demanding AV1 scenes.</b> The driver fences each buffer the browser holds until the picture has landed in it. On an Orange Pi 5 Plus with Chrome 158 and YouTube 4K60 AV1 at 120&nbsp;Hz, flashes of an old picture in a six-minute stretch of hard scenes fell from 267 to 0 or 1 per run (seven runs), with no frames lost. Needs the kernel's <code>vgem</code> module.</div></li>
-      <li><span class="since">2.1.3</span><div><b>mpv</b> with <code>hwdec=vaapi</code>, 10-bit included, without a copy. 8-bit frames reach mpv and Firefox straight from the decoder's buffer <span class="since">3.5.0</span>.</div></li>
+      <li><span class="since">5.0.0</span><div><b>No band of an old frame in demanding AV1 scenes.</b> The driver fences each buffer the browser holds until the picture has landed in it. On an Orange Pi 5 Plus with Chrome 158 and YouTube's 4K60 AV1 stream at 120&nbsp;Hz, flashes of an old picture in a six-minute stretch of hard scenes fell from 267 to 0 or 1 per run (seven runs), at no cost in dropped frames. Chromium takes the same path but was not run. Needs the kernel's <code>vgem</code> module.</div></li>
+      <li><span class="since">1.0</span><div><b>mpv</b> with <code>hwdec=vaapi</code>. 10-bit without a copy <span class="since">2.1.3</span>; 8-bit frames reach mpv and Firefox straight from the decoder's buffer <span class="since">3.5.0</span>.</div></li>
       <li><span class="since">1.0</span><div><b>FFmpeg</b> with <code>-hwaccel vaapi</code>. Every conformance number on this page was measured through it. Its High 10 quirk (an initial QP with the bit-depth offset already added) is recognised and undone <span class="since">4.0.0</span>.</div></li>
-            <li><span class="since">2.1.1</span><div><b><code>vaDeriveImage</code></b> works on decoded surfaces, for clients that read pictures that way.</div></li>
+            <li><span class="since">2.1.0</span><div><b><code>vaDeriveImage</code></b> works on decoded surfaces, for clients that read pictures that way.</div></li>
     </ul>
     <p class="aside">GStreamer's <code>va</code> plugin needs <code>GST_VA_ALL_DRIVERS=1</code> to use this driver (KI-18).</p>
-    <p class="aside">If YouTube in Chrome plays 2160p60 as VP9 instead of AV1 after a playback that dropped many frames, that is YouTube's own cap, not the driver: see KI-24 for the two-line fix.</p>
+    <p class="aside">If YouTube in Chrome plays 2160p60 as VP9 instead of AV1 after a playback that dropped many frames, that is YouTube's own cap, not the driver: see KI-24 for the one-line fix.</p>
   </section>
 
   <section id="screen">
     <h2>Pictures to the screen</h2>
     <ul class="feat">
       <li><span class="since">1.0</span><div><b>Export as dma-buf</b> (<code>DRM_PRIME_2</code>): players and browsers show the decoded picture without copying it back to memory. 10-bit (P010) exports correctly <span class="since">2.1.3</span>.</div></li>
-      <li><span class="since">2.0.0</span><div><b>64-aligned strides</b>, so odd-width video no longer turns into a solid green frame.</div></li>
+      <li><span class="since">2.0.0</span><div><b>64-aligned strides</b>, so odd-width video no longer turns into a solid green frame (first shipped in the 1.0.11 VP9-alignment build).</div></li>
       <li><span class="since">2.2.0</span><div><b>10-bit conversion on the RGA3 2D engine.</b> The decoder's packed 10-bit format becomes P010 in hardware, about 3.8&nbsp;ms per 4K picture on one RGA3 core, which saves the player about 5&nbsp;s of CPU time per 20&nbsp;s of 4K60.</div></li>
       <li><span class="since">3.5.0</span><div><b>8-bit with no copy at all</b> for clients that export each picture after decoding (Firefox, mpv): they get the decoder's own buffer.</div></li>
       <li><span class="since">4.5.0</span><div><b>Imported surfaces.</b> A client that hands the driver its own dma-buf gets each picture written into it. A request the driver cannot honour is refused instead of silently given a private buffer.</div></li>
-      <li><span class="since">5.0.0</span><div><b>A write fence on every buffer the client holds</b>, signalled when the picture is in it, so the GPU, the compositor and the display controller wait for the copy. The few buffers the GPU is still reading when the next picture arrives (under 1&nbsp;%) are fenced through the kernel's sync-file interface.</div></li>
-      <li><span class="since">5.0.0</span><div><b>RGA copies wait for every fence</b> on the destination, the GPU's read fences included, so a copy never overwrites a buffer the GPU is still sampling.</div></li>
+      <li><span class="since">5.0.0</span><div><b>AV1: a write fence on every buffer the client holds</b>, signalled when the picture is in it, so the GPU, the compositor and the display controller wait for the copy. The few buffers the GPU is still reading when the next picture arrives (under 1&nbsp;%) are fenced through the kernel's sync-file interface.</div></li>
+      <li><span class="since">5.0.0</span><div><b>RGA copies and the GPU's readers.</b> With the fence off, RGA copies now wait for every fence on the destination, the GPU's read fences included; with it on, an AV1 copy into a buffer the browser holds waits for its GPU readers first. Not measured: the board runs were 8-bit and used the CPU copy.</div></li>
     </ul>
   </section>
 
@@ -322,7 +322,7 @@
         <tr><td>RK356x</td><td>Untested; no AV1 decoder.</td></tr>
       </tbody>
     </table></div>
-    <p><b>Kernel:</b> a Rockchip vendor (BSP) kernel with MPP: <code>/dev/mpp_service</code> must exist. Tested on Armbian's 6.1 vendor kernel. For the Chrome fence the kernel must also have <code>vgem</code> (<code>CONFIG_DRM_VGEM</code>); Armbian's 6.1 vendor kernel for RK3588 is built without it, and the driver then works as 4.5.0 did.</p>
+    <p><b>Kernel:</b> a Rockchip vendor (BSP) kernel with MPP: <code>/dev/mpp_service</code> must exist. Tested on Armbian's 6.1 vendor kernel. For the Chrome fence the kernel must also have <code>vgem</code> (<code>CONFIG_DRM_VGEM</code>); Armbian's 6.1 vendor kernel for RK3588 is built without it (the 5.0.0 runs loaded a <code>vgem</code> module built from that kernel's source), and without it the driver works as 4.5.0 did.</p>
   </section>
 
   <section id="not">
@@ -331,7 +331,7 @@
       <li><b>Encode.</b> It is a decoder.</li>
       <li><b>Run on mainline kernels.</b> They decode through V4L2 and have no MPP.</li>
       <li><b>Serve Chromium builds that decode through libv4l-rkmpp</b> (V4L2); those never call it (KI-6).</li>
-      <li><b>Offer anything outside the codec table.</b> H.264 4:2:2 and 4:4:4 and VP9 profiles 1 and 3 are beyond the decoders; MPEG-2, MPEG-4 Part 2 and VC-1 are not implemented in this driver.</li>
+      <li><b>Offer anything outside the codec table.</b> H.264 4:2:2 and 4:4:4, VP9 profiles 1 and 3, MPEG-2, MPEG-4 Part 2 and VC-1 are not offered.</li>
       <li><b>Fence Chrome's pictures without <code>vgem</code>.</b> Without the module the old band can come back in demanding AV1 scenes.</li>
       <li><b>Fix the GPU driver.</b> On Arm's proprietary Mali driver, 10-bit draws near-black in unpatched Firefox and in mpv's zero-copy path (KI-11), and 8-bit Firefox needs a helper (KI-19).</li>
     </ul>
@@ -339,7 +339,7 @@
 
   <section id="made">
     <h2>How it is made</h2>
-    <p>Every release is measured on real boards, and each one's <code>evidence/</code> folder holds the runs. Before a release, four separate review agents go over the code, the claims, the packaging and the docs.</p>
+    <p>Releases are measured on real boards; from 3.0.0 each has an <code>evidence/</code> folder with the runs. Before a release, four separate review agents go over the code, the claims, the integration and the docs.</p>
     <p>The fork's driver work was designed and written with <b>Claude</b>, Anthropic's AI model, credited per commit in the <code>Co-Authored-By</code> trailers. <b>defcom5-rockchip</b> sets the design constraints, reviews every change and runs the hardware tests.</p>
     <p class="muted">The base driver is the work of Eduardo García-Mádico Portabella (<a href="https://github.com/woodyst/rockchip-vaapi">woodyst/rockchip-vaapi</a>); truongsinh contributed the stride fixes; the AV1 bit writer comes from the GStreamer project. LGPL-2.1-or-later.</p>
   </section>
@@ -351,6 +351,6 @@
     </div>
   </footer>
 
-</div>
+</main>
 </body>
 </html>
