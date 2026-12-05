@@ -1117,6 +1117,7 @@ static bool fence_attach_sf(RKContext *c, RKSurface *s, int vfd, VASurfaceID sid
         ioctl(vfd, RK_IOCTL_VGEM_FENCE_SIGNAL, &sg);
         close(snap.fd);
         if (e == ENOTTY) sf_state = 0;
+        c->vg_attached++;                        /* the READ fence used an id on this fd all the same (rotation count) */
         if (sf_errlog++ < 3) LOG("fence: surface=0x%x: sync-file import failed: %s", (unsigned)sid, strerror(e));
         return false;
     }
