@@ -32,6 +32,25 @@ grep CmaTotal /proc/meminfo                     # → CmaTotal: 524288 kB
 > system memory, not CMA), so they are not the constraint; the CMA pressure is MPP's decode DPB plus the
 > GPU compositor. See `docs/DEVELOPMENT.md` for details.
 
+### The `vgem` kernel module — for AV1 in Chrome and Chromium
+
+From 5.0.0 the driver puts a write fence on the buffers Chrome and Chromium decode AV1 into, so the browser waits for
+each picture instead of showing a band of the previous one in demanding scenes (KNOWN-ISSUES KI-16). The fence comes
+from the kernel's `vgem` module, which has to be loaded before the browser starts (Chromium's GPU sandbox lists the
+render nodes when it starts):
+
+```bash
+sudo modprobe vgem                                   # load it now, then restart the browser
+echo vgem | sudo tee /etc/modules-load.d/vgem.conf   # load it at every boot
+lsmod | grep -w vgem                                 # check
+```
+
+If `modprobe` answers "Module vgem not found", the kernel was built without `CONFIG_DRM_VGEM` (Armbian's 6.1 vendor
+kernel for RK3588 is one). Build the module from that kernel's source (`CONFIG_DRM_VGEM=m`) or use a kernel that has
+it. Without `vgem` the driver works as 4.5.0 did, band flicker included; with `RK_VAAPI_LOG` set, its log says
+`no vgem render node`. Firefox, mpv and FFmpeg wait for their pictures and do not need it. `RKVA_FENCE=off` turns the
+fence off.
+
 ## Option A: Install from Debian package (recommended)
 
 ```bash
