@@ -79,8 +79,10 @@ static int rga_read_fence(int dmabuf_fd, bool no_infence)
 }
 static void rga_fence_done(int fence)
 {
-    /* librga may or may not have closed it for us; only close what is still ours. */
-    if (fence >= 0 && fcntl(fence, F_GETFD) != -1)
+    /* librga closes in_fence_fd only for an RGA_BLIT_ASYNC job (core/NormalRga.cpp); these blits are synchronous
+       (sync_mode left 0 = RGA_BLIT_SYNC), so the fence is still ours.  Checking with fcntl() first could close an fd
+       another thread had just been given that number. */
+    if (fence >= 0)
         close(fence);
 }
 /* Only the two RGA3 cores sit behind an IOMMU on the RK3588 (rk3588s.dtsi:
