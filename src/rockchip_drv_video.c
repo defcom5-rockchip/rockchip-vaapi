@@ -50,6 +50,10 @@
 struct dma_buf_export_sync_file { __u32 flags; __s32 fd; };
 #define DMA_BUF_IOCTL_EXPORT_SYNC_FILE _IOWR(DMA_BUF_BASE, 2, struct dma_buf_export_sync_file)
 #endif
+#ifndef DMA_BUF_IOCTL_IMPORT_SYNC_FILE
+struct dma_buf_import_sync_file { __u32 flags; __s32 fd; };
+#define DMA_BUF_IOCTL_IMPORT_SYNC_FILE _IOW(DMA_BUF_BASE, 3, struct dma_buf_import_sync_file)
+#endif
 /* The RGA does not take part in dma-buf implicit fencing.  Before it rewrites
  * a buffer the compositor may still be reading, export that buffer's fences
  * as a sync_file and hand it to the RGA job as in_fence_fd; the RGA then
@@ -290,6 +294,7 @@ typedef struct {
     /* write fence (RKVA_FENCE): attached / refused busy / failed / signalled late by the watchdog / reader waits
        broken, since the last "fence:" summary line */
     unsigned        fence_ok, fence_busy, fence_err, fence_late, fence_cycle;
+    unsigned        fence_sf, fence_sfcut;   /* busy buffers fenced through a sync file; their reader waits that hit the bound */
     int             vg_fd1;         /* this decoder's vgem fd + 1 (0 = none yet): its fence ids and GEM handles live and die with it */
     unsigned        vg_epoch;       /* identifies vg_fd1 across re-opens: a surface's handle is valid only while the epochs match */
     unsigned        vg_attached;    /* fences attached on vg_fd1 (re-opened at FENCE_ROTATE, at a moment with none pending) */
@@ -422,7 +427,9 @@ typedef struct {
     unsigned     vg_epoch;       /* that fd's epoch (RKContext.vg_epoch); another epoch = the handle died with its fd */
     int          vg_prime_fd;    /* the prime_fd the handle was imported from (surface_grow changes it) */
     bool         vg_bad;         /* vgem refused to import the buffer: no fences on this surface, never retried */
-    bool         vg_busy;        /* the attach for this gen was refused -EBUSY: its copy runs unfenced */
+    bool         vg_busy;        /* busy at attach and the sync-file path failed too: this gen's copy runs unfenced */
+    int          vg_snap1;       /* busy at attach, fenced through a sync file: fd + 1 of a sync_file of the GPU readers
+                                    the buffer had then (the copy waits for exactly those); 0 = none */
     uint32_t     vg_fence;       /* the fence attached for the picture of gen vg_gen (0 = none pending) */
     int          vg_sigfd1;      /* fd + 1 to signal it on */
     uint32_t     vg_gen;
@@ -922,8 +929,14 @@ static void import_cpu_access(int fd, bool begin) {
  *    6.1 vgem_fence.c:154-159).  A successful attach is therefore the proof that the buffer was quiescent, and GPU
  *    readers submitted afterwards wait for us.  So a fenced copy waits for nothing: no DMA_BUF_IOCTL_SYNC START (it
  *    would wait on our own fence: self-deadlock) and no RGA in-fence.  SYNC END still runs (cache maintenance, no wait).
- *  - -EBUSY: that picture takes an unfenced copy, counted and logged per picture (the share decides whether vgem is good
- *    enough to ship).
+ *  - -EBUSY (0.6-0.8 % of pictures in Chrome: GPU jobs still read the buffer's previous picture when the client hands
+ *    the surface back for decoding; unfenced, about 1 in 5 of them flashed, most of what build 2 left): the fence goes
+ *    on through the dma-buf's sync-file interface instead (fence_attach_sf: snapshot the readers, attach as a READ
+ *    fence, which vgem allows while only readers are pending, then export everything and import it back as WRITE
+ *    fences).  GPU jobs submitted from then on wait for the copy; the copy waits for the snapshot's readers only.
+ *    Those were submitted before our fence existed, so none of them can wait on a fence this output thread signals
+ *    later: no cycle (the bound below stays as a safety net, counted as fence_sfcut).  If that path fails too (no
+ *    sync-file ioctls, a pending WRITE fence) the picture takes an unfenced copy, counted and logged per picture.
  *  - An UNFENCED copy into a client's buffer still has to wait for the buffer's GPU readers, but never unbounded: a
  *    reader may itself be waiting on one of our fences on another buffer, which only this output thread signals, after
  *    this copy -- a cycle, measured as a 10 s stall until vgem's own expiry.  In fence mode the wait is a poll() for
@@ -981,6 +994,7 @@ static bool fence_live(void) { if (!fence_mode()) return false; pthread_once(&vg
 static VAContextID ctx_id_of(RKDriver *d, RKContext *c) { return (VAContextID)(CONTEXT_ID_BASE + (unsigned)(c - d->contexts)); }
 /* Signal and forget the fence pending on s, if any.  s->lock held. */
 static void fence_signal_locked(RKSurface *s, const char *why) {
+    if (s->vg_snap1) { close(s->vg_snap1 - 1); s->vg_snap1 = 0; }   /* the readers its copy would have waited for */
     if (!s->vg_fence) return;
     struct rk_vgem_fence_signal sg = { .fence = s->vg_fence };
     if (ioctl(s->vg_sigfd1 - 1, RK_IOCTL_VGEM_FENCE_SIGNAL, &sg) != 0)
@@ -1028,6 +1042,55 @@ static int fence_ctx_fd(RKContext *c, RKDriver *d, VAContextID cid) {
     }
     return c->vg_fd1 - 1;
 }
+/* The direct attach was refused -EBUSY: GPU jobs still read the buffer (the client compositing the picture it held
+   before handing the surface back).  Put our fence there through the dma-buf's sync-file interface (Linux 6.0+):
+   1. export the fences on the buffer now: the readers the copy will wait for (and only those);
+   2. attach our vgem fence as a READ fence: vgem checks only for pending WRITE fences then (dma_resv_usage_rw);
+   3. export everything on the buffer (those readers and ours) and import it back as WRITE fences, so every GPU job
+      submitted from now on waits for our fence (and for the readers, which finish anyway).
+   Between 1 and 3 a new reader could slip in unseen: microseconds, as with any userspace implicit sync.
+   s->lock held, from the decoder's thread.  false = not fenced (the picture takes the unfenced path). */
+static int sf_state = -1;                       /* the kernel's dma-buf sync-file ioctls: -1 not tried, 1 there, 0 missing */
+static unsigned sf_errlog;
+static bool fence_attach_sf(RKContext *c, RKSurface *s, int vfd, VASurfaceID sid) {
+    if (!sf_state) return false;
+    struct dma_buf_export_sync_file snap = { .flags = DMA_BUF_SYNC_WRITE, .fd = -1 };
+    if (ioctl(s->prime_fd, DMA_BUF_IOCTL_EXPORT_SYNC_FILE, &snap) != 0) {
+        if (errno == ENOTTY) {
+            sf_state = 0;
+            LOG("fence: this kernel has no dma-buf sync-file ioctls (Linux 6.0+): a buffer GPU jobs still read stays unfenced");
+        } else if (sf_errlog++ < 3) LOG("fence: surface=0x%x: sync-file export failed: %s", (unsigned)sid, strerror(errno));
+        return false;
+    }
+    sf_state = 1;
+    struct rk_vgem_fence_attach at = { .handle = s->vg_handle, .flags = 0 };      /* READ */
+    if (ioctl(vfd, RK_IOCTL_VGEM_FENCE_ATTACH, &at) != 0) {    /* EBUSY: a WRITE fence is pending on the buffer */
+        if (errno != EBUSY && sf_errlog++ < 3) LOG("fence: surface=0x%x: READ attach failed: %s", (unsigned)sid, strerror(errno));
+        close(snap.fd);
+        return false;
+    }
+    struct dma_buf_export_sync_file all = { .flags = DMA_BUF_SYNC_WRITE, .fd = -1 };
+    bool ok = ioctl(s->prime_fd, DMA_BUF_IOCTL_EXPORT_SYNC_FILE, &all) == 0;
+    int e = errno;
+    if (ok) {
+        struct dma_buf_import_sync_file im = { .flags = DMA_BUF_SYNC_WRITE, .fd = all.fd };
+        ok = ioctl(s->prime_fd, DMA_BUF_IOCTL_IMPORT_SYNC_FILE, &im) == 0;
+        e = errno;
+        close(all.fd);
+    }
+    if (!ok) {
+        struct rk_vgem_fence_signal sg = { .fence = at.out_fence };
+        ioctl(vfd, RK_IOCTL_VGEM_FENCE_SIGNAL, &sg);
+        close(snap.fd);
+        if (e == ENOTTY) sf_state = 0;
+        if (sf_errlog++ < 3) LOG("fence: surface=0x%x: sync-file import failed: %s", (unsigned)sid, strerror(e));
+        return false;
+    }
+    s->vg_fence = at.out_fence; s->vg_sigfd1 = vfd + 1; s->vg_gen = s->gen; s->vg_t0 = rk_now_us(); s->vg_busy = false;
+    s->vg_snap1 = snap.fd + 1;
+    c->fence_ok++; c->fence_sf++; c->vg_attached++;
+    return true;
+}
 /* Attach a write fence to surface sid's buffer for the picture about to be decoded into it.  Called before the picture
    goes to MPP, so no output can land before the fence is on the buffer.  Only for a buffer the client holds: an
    imported surface, or a placeholder the client exported before decoding into it (pre_exported). */
@@ -1062,18 +1125,22 @@ static void fence_attach(RKContext *c, RKDriver *d, VAContextID cid, VASurfaceID
     if (ioctl(vfd, RK_IOCTL_VGEM_FENCE_ATTACH, &at) == 0) {
         s->vg_fence = at.out_fence; s->vg_sigfd1 = vfd + 1; s->vg_gen = s->gen; s->vg_t0 = rk_now_us(); s->vg_busy = false;
         c->fence_ok++; c->vg_attached++;
-    } else if (errno == EBUSY) {
-        c->fence_busy++; s->vg_busy = true;      /* a GPU job still has the buffer: this picture takes the unfenced path */
-        LOG("fence: surface=0x%x gen %u busy (a GPU job still holds the buffer): picture %u unfenced", (unsigned)sid, s->gen, c->pace_n);
+    } else if (errno == EBUSY) {                 /* GPU jobs still read the buffer: fence it through a sync file */
+        if (fence_attach_sf(c, s, vfd, sid))
+            LOG("fence: surface=0x%x gen %u busy (a GPU job still holds the buffer): picture %u fenced through a sync file", (unsigned)sid, s->gen, c->pace_n);
+        else {
+            c->fence_busy++; s->vg_busy = true;  /* this picture takes the unfenced path */
+            LOG("fence: surface=0x%x gen %u busy (a GPU job still holds the buffer): picture %u unfenced", (unsigned)sid, s->gen, c->pace_n);
+        }
     } else {
         c->fence_err++;
         if (c->fence_err <= 3) LOG("fence: surface=0x%x attach failed: %s", (unsigned)sid, strerror(errno));
     }
     pthread_mutex_unlock(&s->lock);
     if (c->fence_ok + c->fence_busy + c->fence_err >= FENCE_SUMMARY) {
-        LOG("fence: context 0x%x: %u fences attached, %u busy (unfenced), %u failed, %u released late by the watchdog, %u reader waits broken",
-            cid, c->fence_ok, c->fence_busy, c->fence_err, c->fence_late, c->fence_cycle);
-        c->fence_ok = c->fence_busy = c->fence_err = c->fence_late = c->fence_cycle = 0;
+        LOG("fence: context 0x%x: %u fences attached, %u busy (unfenced), %u failed, %u released late by the watchdog, %u reader waits broken, %u busy fenced through a sync file, %u of their reader waits cut short",
+            cid, c->fence_ok, c->fence_busy, c->fence_err, c->fence_late, c->fence_cycle, c->fence_sf, c->fence_sfcut);
+        c->fence_ok = c->fence_busy = c->fence_err = c->fence_late = c->fence_cycle = c->fence_sf = c->fence_sfcut = 0;
     }
 }
 /* Watchdog, from the output thread: release a fence whose picture produced no output within FENCE_LATE_MS (a decode
@@ -1104,7 +1171,7 @@ static void fence_release_all(RKContext *c, RKDriver *d, VAContextID cid) {
         pthread_mutex_unlock(&s->lock);
     }
     if (c->fence_cycle <= 5 || c->fence_cycle % 100 == 0)
-        LOG("fence: context 0x%x: a GPU reader of an unfenced buffer did not finish in %d ms: %u pending fences released to break the cycle (%u so far)",
+        LOG("fence: context 0x%x: a GPU reader of a buffer this thread must write did not finish in %d ms: %u pending fences released to break the cycle (%u so far)",
             cid, FENCE_READER_MS, n, c->fence_cycle);
 }
 /* Every fence on the dma-buf signalled, as a writer sees it (POLLOUT).  false = still busy after ms. */
@@ -1113,9 +1180,16 @@ static bool dmabuf_idle_wait(int fd, int ms) {
     int r = poll(&pf, 1, ms);
     return r > 0 && (pf.revents & POLLOUT);
 }
+/* A sync_file signalled (POLLIN).  false = not after ms. */
+static bool sync_file_wait(int fd, int ms) {
+    struct pollfd pf = { .fd = fd, .events = POLLIN };
+    int r = poll(&pf, 1, ms);
+    return r > 0 && (pf.revents & POLLIN);
+}
 /* The surface goes away: release its fence and its vgem handle (both on fds that are still open: a decoder closes
    its fd only after fence_ctx_close has cleared them from its surfaces).  s->lock NOT held. */
 static void fence_surface_free(RKSurface *s) {
+    if (s->vg_snap1)  { close(s->vg_snap1 - 1); s->vg_snap1 = 0; }
     if (s->vg_fence)  { struct rk_vgem_fence_signal sg = { .fence = s->vg_fence };  ioctl(s->vg_sigfd1 - 1, RK_IOCTL_VGEM_FENCE_SIGNAL, &sg); s->vg_fence = 0; }
     if (s->vg_handle) { struct drm_gem_close gc = { .handle = s->vg_handle }; ioctl(s->vg_hfd1 - 1, DRM_IOCTL_GEM_CLOSE, &gc); s->vg_handle = 0; }
 }
@@ -2171,12 +2245,28 @@ static void assign_mpp_frame(MppFrame frame, RKContext *c, RKDriver *d)
        the fence afterwards only if it is still that one (the surface may be re-targeted during the copy) */
     uint32_t fid = s->vg_fence;
     bool fenced = fid && tagged && s->vg_gen == pgen, busy = s->vg_busy;
+    int snap = -1;                               /* fenced through a sync file: the readers to wait for (this thread closes it) */
+    if (fenced && s->vg_snap1) { snap = s->vg_snap1 - 1; s->vg_snap1 = 0; }
     pthread_mutex_unlock(&s->lock);
     /* an imported surface: the copy writes the client's dma-buf, which wants its CPU access announced (MPP's fd of
        the buffer is valid while we hold dbuf) */
     int sync_fd = (dbuf && s->imported) ? mpp_buffer_get_fd(dbuf) : -1;
     bool live = fence_live();
-    if (fenced) {
+    long long readers_us = -1;
+    if (fenced && snap >= 0) {
+        /* fenced through a sync file because GPU jobs still read the buffer at attach: wait for exactly those.  They
+           were submitted before our fence existed, so none can wait on a fence this thread signals later; the bound
+           is a safety net (counted, and logged by fence_release_all). */
+        long long t0 = rk_now_us();
+        if (!sync_file_wait(snap, FENCE_READER_MS)) {
+            c->fence_sfcut++;
+            fence_release_all(c, d, ctx_id_of(d, c));
+            if (!sync_file_wait(snap, FENCE_READER_MS2) && c->fence_sfcut <= 5)
+                LOG("assign_mpp_frame: surface=0x%x readers still busy %d ms after releasing our fences: writing anyway", (unsigned)sid, FENCE_READER_MS2);
+        }
+        readers_us = rk_now_us() - t0;
+        close(snap);
+    } else if (fenced) {
         /* nothing to wait for: vgem attached the fence only because the buffer was quiescent, and GPU readers
            submitted since are queued behind it */
     } else if (live && dbuf && (s->imported || s->pre_exported)) {
@@ -2230,8 +2320,10 @@ static void assign_mpp_frame(MppFrame frame, RKContext *c, RKDriver *d)
     s->decoded  = true;
     pthread_cond_broadcast(&s->cond);
     pthread_mutex_unlock(&s->lock);
-    LOG("assign_mpp_frame: surface=0x%x prime_fd=%d MPP %dx%d stride=%dx%d fmt=0x%x mode=0x%x copied=%d copy_us=%lld%s",
-        (unsigned)sid, s->prime_fd, fwidth, fheight, fhs, fvs, (unsigned)ffmt, fmode, copied, t_copy1 - t_copy0, fenced ? " fenced" : busy ? " unfenced-busy" : "");
+    char rbuf[32] = "";                          /* a sync-file-fenced copy: how long it waited for the readers */
+    if (readers_us >= 0) snprintf(rbuf, sizeof rbuf, " readers_us=%lld", readers_us);
+    LOG("assign_mpp_frame: surface=0x%x prime_fd=%d MPP %dx%d stride=%dx%d fmt=0x%x mode=0x%x copied=%d copy_us=%lld%s%s",
+        (unsigned)sid, s->prime_fd, fwidth, fheight, fhs, fvs, (unsigned)ffmt, fmode, copied, t_copy1 - t_copy0, rbuf, fenced ? " fenced" : busy ? " unfenced-busy" : "");
 }
 
 /* Output thread.  It blocks in MPP's output queue (MPP_SET_OUTPUT_TIMEOUT) and routes every frame as soon as MPP

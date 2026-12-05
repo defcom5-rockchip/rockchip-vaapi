@@ -475,7 +475,12 @@ fence to the buffer the picture lands in (`p->out_surface`: the display surface 
 otherwise), for every surface whose buffer the client holds (`imported` or `pre_exported`); `assign_mpp_frame` signals it
 after the copy, if it is still the fence of that picture. Rules worth knowing before touching it: vgem attaches a WRITE
 fence only while nothing is pending on the buffer (-EBUSY otherwise), so a fenced copy must not wait on the buffer
-(`DMA_BUF_IOCTL_SYNC START` or an RGA in-fence would wait on our own fence); an unfenced copy in fence mode waits with a
+(`DMA_BUF_IOCTL_SYNC START` or an RGA in-fence would wait on our own fence); on -EBUSY (GPU jobs still reading the
+buffer's previous picture) `fence_attach_sf` snapshots those readers (`DMA_BUF_IOCTL_EXPORT_SYNC_FILE`), attaches the
+vgem fence as a READ fence (allowed while only readers are pending), and exports everything and imports it back as
+WRITE fences (`DMA_BUF_IOCTL_IMPORT_SYNC_FILE`), and that picture's copy waits on the snapshot only (`RKSurface.vg_snap1`,
+handed to the output thread under the surface lock): those readers predate the fence, so none waits on one this thread
+signals later; an unfenced copy in fence mode waits with a
 bounded `poll()` and, past the bound, releases the decoder's pending fences (a GPU reader of that buffer can be queued
 behind one of them: a cycle this thread alone could not break, seen as a 10 s stall before the bound existed); every
 path a picture can take releases its fence (gen bumps, `av1_refuse`, no-output pictures, teardown, a 500 ms watchdog on

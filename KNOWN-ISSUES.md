@@ -468,9 +468,14 @@ written it shows the surface's previous content (or green on a surface's first u
   Mesa Panthor waits on a buffer's write fences at every GPU submit, KWin and the display controller follow the same
   fences, so the browser shows the picture only when it is complete; no browser change, no `vaSyncSurface`. The copy
   itself waits for nothing while its fence is on the buffer (vgem attaches a write fence only while nothing else is
-  pending on the buffer, so a successful attach proves the buffer quiescent; later GPU reads queue behind it); a
-  picture whose attach finds the GPU still reading the buffer (`-EBUSY`, about 1 % in the test) is copied the old way
-  after a bounded wait for those readers. Fences are released on every path a picture can take (copy done, surface
+  pending on the buffer, so a successful attach proves the buffer quiescent; later GPU reads queue behind it). A
+  picture whose attach finds GPU jobs still reading the buffer's previous picture (vgem refuses with `-EBUSY`; 0.6–0.8 %
+  of pictures in Chrome) gets its fence through the dma-buf's sync-file interface instead (Linux 6.0+, from
+  4.6.0-rc2): the driver takes a snapshot of those readers (`DMA_BUF_IOCTL_EXPORT_SYNC_FILE`), attaches its vgem fence
+  as a READ fence (vgem allows that while only readers are pending) and imports everything back as WRITE fences
+  (`DMA_BUF_IOCTL_IMPORT_SYNC_FILE`); later GPU reads then wait for the copy, and the copy waits for the snapshot's
+  readers only, which were submitted before the fence existed and so cannot wait on one this driver signals later.
+  If that fails too, the picture is copied unfenced after a bounded wait for its readers. Fences are released on every path a picture can take (copy done, surface
   re-targeted, nothing coming for it, teardown, a 500 ms watchdog; vgem's own expiry is 10 s). One vgem fd per
   decoder, re-opened after 20000 fences, because vgem keeps a signalled fence's id until the fd closes. Measured
   2026-12-03 on the Orange Pi 5 Plus (Plaid Pi Plus 7.5, Mesa Panthor, Chrome 158, GPU sandbox on, 3840×2160@120),
@@ -489,7 +494,8 @@ written it shows the surface's previous content (or green on a surface's first u
   with the fence, 3.0 % without; no stall over 0.5 s in 49 minutes of video; 0 failed, 0 late, 0 expired; kernel
   memory flat. What it leaves is the busy pictures: 0.6–0.8 % of pictures find GPU jobs still reading the buffer at
   attach and are copied unfenced, and about 1 in 5 of them flashes (183 of the 202 flashes in the six runs had such a
-  copy in the window). Needs `vgem` loaded before the browser starts (Chromium's GPU
+  copy in the window). 4.6.0-rc2 fences those as well, through the sync-file path above; its board run is pending.
+  Needs `vgem` loaded before the browser starts (Chromium's GPU
   sandbox lists the render nodes at start); without it the driver logs "no vgem render node" and behaves as 4.5.0.
   `RKVA_FENCE=off` restores 4.5.0. Not covered: a stream with film grain (the fence goes on the display surface there,
   by design, untested), and the Mali blob stack (Panthor only).

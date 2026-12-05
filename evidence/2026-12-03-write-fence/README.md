@@ -73,3 +73,14 @@ default; N1 starts in AV1 (`nolead=1`, no VP9 lead-in). "Near" = a copy ending 6
   (fences released to break it); the other 5, one or two a run, are unexplained.
 - Not tested: film grain streams, Chromium, other streams than itag 401, 1080p, two videos at once, a Chrome process
   older than one run, a boot without vgem. Nobody watched the screen; the counts come from the recorder.
+
+## Third build (4.6.0-rc2): busy pictures fenced through a sync file -- board runs pending
+
+vgem refuses a WRITE fence while GPU jobs still read the buffer (the busy pictures above). rc2 then fences the buffer
+through the dma-buf sync-file interface: snapshot the readers (EXPORT_SYNC_FILE), attach the vgem fence as a READ fence
+(vgem checks only for pending WRITE fences then; PC's vgemfence step 13a, PASS on this board 2026-12-03), export
+everything and import it back as WRITE fences (IMPORT_SYNC_FILE). Later GPU reads wait for the copy; the copy waits for
+the snapshot only. Driver log: the busy line ends "fenced through a sync file" instead of "unfenced", the copy line
+carries `readers_us=` (its wait for the snapshot) and still ends in ` fenced`; the summary line adds the count and how
+many of those waits hit the 40 ms bound. `sffence` (handoff 2026-12-03, files/plaid-v8/) checks the kernel side of the
+sequence with a vgem READ fence standing in for the GPU reader.
