@@ -274,6 +274,7 @@
       <li><span class="since">2.0.0</span><div><b>An honest profile list.</b> Profiles that did not decode correctly were taken off the menu; each one came back only after it was fixed and measured.</div></li>
       <li><span class="since">2.5.0</span><div><b>Players that give up early, several decoders and several threads</b> (Firefox's media process, mpv, FFmpeg&nbsp;8). The decoder is drained before it is destroyed, so an abandoned attempt no longer strands about 70&nbsp;MB.</div></li>
       <li><span class="since">3.5.0</span><div><b>An output thread per decoder.</b> A player waiting for a picture is woken when it is ready, instead of the driver polling every millisecond.</div></li>
+      <li><span class="since">5.0.0</span><div><b>A picture whose surface is gone is dropped.</b> If the client destroys a surface while its picture is still being decoded, the picture is thrown away instead of being written into another surface (every codec).</div></li>
       <li><span class="since">4.5.0</span><div><b>Bit-depth guards.</b> A 10-bit picture is never written into an 8-bit buffer, or the other way round; the client gets an error instead.</div></li>
     </ul>
   </section>
@@ -304,7 +305,7 @@
         <tr><td><code>RKVA_AV1_NO_DEFER</code></td><td><span class="since">3.5.0</span></td><td>Always decode early-synced AV1 pictures twice, as with other MPP builds.</td></tr>
         <tr><td><code>RKVA_AV1_NO_GRAIN</code></td><td><span class="since">3.0.0</span></td><td>No film grain.</td></tr>
         <tr><td><code>RKVA_H264_INITQP=coded|ffmpeg</code></td><td><span class="since">4.0.0</span></td><td>Override how the High 10 initial QP is read.</td></tr>
-        <tr><td><code>RKVA_FENCE=auto|off</code></td><td><span class="since">5.0.0</span></td><td>The AV1 write fence; <code>auto</code> (the default, also <code>vgem</code>, <code>1</code>, <code>on</code>) turns it on wherever a vgem device exists, <code>off</code> (also <code>0</code>, <code>no</code>) restores 4.5.0's picture path.</td></tr>
+        <tr><td><code>RKVA_FENCE=auto|off</code></td><td><span class="since">5.0.0</span></td><td>The AV1 write fence; unset, empty or <code>auto</code> (also <code>vgem</code>, <code>1</code>, <code>on</code>, <code>yes</code>) turns it on wherever a vgem device exists, <code>off</code> (also <code>0</code>, <code>no</code>) restores 4.5.0's picture path; any other value is logged and means off.</td></tr>
         <tr><td><code>RKVA_DUMP_H264</code>, <code>RKVA_DUMP_HEVC</code>, <code>RKVA_DUMP_AV1</code>, <code>RKVA_AV1_WRITER_DEBUG</code></td><td><span class="since">2.1.0</span></td><td>Save the stream sent to the decoder, or print the AV1 writer's warnings (H.264 from 2.1.2, AV1 from 3.0.0).</td></tr>
       </tbody>
     </table></div>
