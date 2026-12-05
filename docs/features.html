@@ -252,7 +252,7 @@
       <li><span class="since">3.5.0</span><div><b>8-bit with no copy at all</b> for clients that export each picture after decoding (Firefox, mpv): they get the decoder's own buffer.</div></li>
       <li><span class="since">4.5.0</span><div><b>Imported surfaces.</b> A client that hands the driver its own dma-buf gets each picture written into it. A request the driver cannot honour is refused instead of silently given a private buffer.</div></li>
       <li><span class="since">5.0.0</span><div><b>AV1: a write fence on every buffer the client holds</b>, signalled when the picture is in it, so the GPU, the compositor and the display controller wait for the copy. The few buffers the GPU is still reading when the next picture arrives (under 1&nbsp;%) are fenced through the kernel's sync-file interface.</div></li>
-      <li><span class="since">5.0.0</span><div><b>RGA copies and the GPU's readers.</b> With the fence off, RGA copies now wait for every fence on the destination, the GPU's read fences included; with it on, an AV1 copy into a buffer the browser holds waits for its GPU readers first. Not measured: the board runs were 8-bit and used the CPU copy.</div></li>
+      <li><span class="since">5.0.0</span><div><b>RGA copies wait for the GPU's readers.</b> They now wait for every fence on the destination, the GPU's read fences included. An AV1 copy into a buffer the browser holds, with the fence on, waits for its readers before the copy instead.</div></li>
     </ul>
   </section>
 
@@ -299,12 +299,12 @@
         <tr><td><code>RKVA_HIDE_AV1</code></td><td><span class="since">3.0.0</span></td><td>Hide AV1.</td></tr>
         <tr><td><code>RKVA_RGA_P010=0</code>, <code>RKVA_RGA_COPY=0|1</code></td><td><span class="since">2.2.0</span></td><td>Choose the copy engine: CPU or RGA.</td></tr>
         <tr><td><code>RKVA_ZERO_COPY=0</code></td><td><span class="since">3.5.0</span></td><td>Copy 8-bit pictures instead of exporting the decoder's buffer.</td></tr>
-        <tr><td><code>RKVA_SYNC_POLL=1</code></td><td><span class="since">3.5.0</span></td><td>The 1&nbsp;ms polling of 3.0.0 instead of the output thread.</td></tr>
+        <tr><td><code>RKVA_SYNC_POLL=1</code></td><td><span class="since">3.5.0</span></td><td>The 1&nbsp;ms polling of 3.0.0 instead of the output thread; it also turns the write fence off.</td></tr>
         <tr><td><code>RKVA_PACE</code>, <code>RKVA_PACE_START</code>, <code>RKVA_PACE_START_MS</code></td><td><span class="since">3.5.0</span></td><td>AV1 pacing depth and start window for browsers.</td></tr>
         <tr><td><code>RKVA_AV1_NO_DEFER</code></td><td><span class="since">3.5.0</span></td><td>Always decode early-synced AV1 pictures twice, as with other MPP builds.</td></tr>
         <tr><td><code>RKVA_AV1_NO_GRAIN</code></td><td><span class="since">3.0.0</span></td><td>No film grain.</td></tr>
         <tr><td><code>RKVA_H264_INITQP=coded|ffmpeg</code></td><td><span class="since">4.0.0</span></td><td>Override how the High 10 initial QP is read.</td></tr>
-        <tr><td><code>RKVA_FENCE=off|vgem|auto</code></td><td><span class="since">5.0.0</span></td><td>The write fence; <code>auto</code> (the default) turns it on wherever a vgem device exists, <code>off</code> restores 4.5.0.</td></tr>
+        <tr><td><code>RKVA_FENCE=auto|off</code></td><td><span class="since">5.0.0</span></td><td>The AV1 write fence; <code>auto</code> (the default, also <code>vgem</code>, <code>1</code>, <code>on</code>) turns it on wherever a vgem device exists, <code>off</code> (also <code>0</code>, <code>no</code>) restores 4.5.0's picture path.</td></tr>
         <tr><td><code>RKVA_DUMP_H264</code>, <code>RKVA_DUMP_HEVC</code>, <code>RKVA_DUMP_AV1</code>, <code>RKVA_AV1_WRITER_DEBUG</code></td><td><span class="since">2.1.0</span></td><td>Save the stream sent to the decoder, or print the AV1 writer's warnings (H.264 from 2.1.2, AV1 from 3.0.0).</td></tr>
       </tbody>
     </table></div>
