@@ -417,9 +417,9 @@ https://github.com/defcom5-rockchip/mpp/releases/tag/pd35.
 ## KI-16: AV1 in Chrome/Chromium — a band of an old frame mid-stream when the browser runs out of decoded pictures — FIXED in v4.6.0
 
 **Status:** fixed in v4.6.0 (a dma-buf write fence, below) · start-up flicker fixed in 3.5.0 · the mid-stream case
-measured on 4.5.0's import path 2026-12-02 and its fix measured 2026-12-03 (first build: 267 → 43 flashes in the same
-stretch, no frames lost; the 43 traced to two unfenced placeholder surfaces, fenced in the release build, whose re-run
-is recorded in `evidence/2026-12-03-write-fence/`)
+measured on 4.5.0's import path 2026-12-02 and its fix measured 2026-12-03/04 (first build: 267 → 43 flashes in the
+same stretch; second build, the code of 4.6.0-rc1: 250 → 21–40 per six-minute run in eight runs, no frames lost, no
+freeze; details in `evidence/2026-12-03-write-fence/`)
 
 Chrome and Chromium never wait for a picture they decoded: they sync each surface once, when they import it, and
 composite its dma-buf whenever the picture is due; vaapi_wrapper.cc even notes that vaEndPicture "should not be
@@ -476,13 +476,20 @@ written it shows the surface's previous content (or green on a surface's first u
   2026-12-03 on the Orange Pi 5 Plus (Plaid Pi Plus 7.5, Mesa Panthor, Chrome 158, GPU sandbox on, 3840×2160@120),
   YouTube's own 4K60 AV1 stream through a page that reproduces its VP9→AV1 switch and keeps an audio clock, scanout
   recorder on, positions 38:45–42:55: stale-band flashes 267 without the fence, 43 with the first build (eagle 75 → 11,
-  snow 175 → 30), dropped frames 3.9 % in both, 14,235 fences attached, 165 refused busy, 0 failed. 39 of the 43 had
-  an unfenced copy ending just before them: the two placeholder surfaces Chromium adds after the switch were not
-  fenced by that build; the release build fences them. The soak's first run on that build (the longer 2290–2655
+  snow 175 → 30), dropped frames 3.9 % in both, 14,235 fences attached, 165 refused busy, 0 failed. Of the 43, 34
+  had a busy picture's unfenced copy ending in the 60 ms before them, and 8 only a copy on one of the placeholder
+  surfaces Chromium adds after the switch, which that build did not fence (the second build does). The soak's first
+  run on that build (the longer 2290–2655
   stretch, 365 s) gave 49 flashes, 3.0 % dropped, and two stalls of 10 s: an unfenced copy waiting for a GPU job
   that was itself waiting on one of our fences on another buffer, which only the same output thread signals, after
-  that copy; vgem's 10 s expiry broke both. The release build bounds that wait (40 ms, then it releases the decoder's
-  pending fences). Needs `vgem` loaded before the browser starts (Chromium's GPU
+  that copy; vgem's 10 s expiry broke both (nine times in the six soak runs). The second build bounds that wait
+  (40 ms, then it releases the decoder's pending fences). Its re-run (2026-12-04, 2290–2655, a fresh Chrome per run):
+  250 flashes with the fence off; 26–40 in six runs with it on, 21 with rc1 and `RKVA_FENCE` unset (the default),
+  35 in a run that starts in AV1 (no VP9 lead-in: 26 placeholder surfaces, all fenced); dropped frames 2.4–2.9 %
+  with the fence, 3.0 % without; no stall over 0.5 s in 49 minutes of video; 0 failed, 0 late, 0 expired; kernel
+  memory flat. What it leaves is the busy pictures: 0.6–0.8 % of pictures find GPU jobs still reading the buffer at
+  attach and are copied unfenced, and about 1 in 5 of them flashes (183 of the 202 flashes in the six runs had such a
+  copy in the window). Needs `vgem` loaded before the browser starts (Chromium's GPU
   sandbox lists the render nodes at start); without it the driver logs "no vgem render node" and behaves as 4.5.0.
   `RKVA_FENCE=off` restores 4.5.0. Not covered: a stream with film grain (the fence goes on the display surface there,
   by design, untested), and the Mali blob stack (Panthor only).

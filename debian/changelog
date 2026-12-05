@@ -10,11 +10,9 @@ rockchip-vaapi (4.6.0-1) resolute; urgency=medium
     and signals it once the copy has landed, so the GPU, the compositor and
     the display controller wait for the copy on their side. Measured on an
     Orange Pi 5 Plus (Chrome 158, YouTube 4K60 AV1, 3840x2160@120, scanout
-    recorder): flashes of an old picture in four minutes of hard scenes 267
-    with 4.5.0, 43 with the first fenced build, dropped frames unchanged; the
-    release build also fences the two placeholder surfaces the browser adds
-    after a codec switch, where those 43 came from, and bounds a wait that
-    could stall one picture for 10 s.
+    recorder): flashes of an old picture in a six-minute stretch of hard
+    scenes 250 without the fence, 21 to 40 with it (eight runs), no frames
+    lost, no freeze, kernel memory flat.
   * The fence comes from the kernel's vgem driver. It is on wherever a vgem
     render node exists (RKVA_FENCE=auto, the default); RKVA_FENCE=off turns it
     off, RKVA_FENCE=vgem asks for it explicitly. vgem must be loaded before
