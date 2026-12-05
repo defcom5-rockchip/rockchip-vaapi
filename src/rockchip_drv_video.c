@@ -574,7 +574,8 @@ extern RK_S32  mpp_av1d_rkva_deferred_refresh(void) __attribute__((weak));
 extern MPP_RET mpp_av1d_rkva_enable(MppCtx ctx) __attribute__((weak));
 #define RKVA_MPP_PROTOCOL 2
 static void out_thread_start(RKContext *c, RKDriver *d);   /* output thread, see out_thread_main */
-static void fence_surface_free(RKSurface *s);               /* write fence (RKVA_FENCE), see fence_attach */
+static void fence_surface_free(RKDriver *d, RKSurface *s);  /* write fence (RKVA_FENCE), see fence_attach */
+static void vg_handle_close(RKDriver *d, RKSurface *s);     /* closes a vgem handle unless another surface holds it */
 static void fence_ctx_close(RKContext *c, RKDriver *d);
 static void out_thread_stop(RKContext *c);
 
@@ -632,7 +633,7 @@ static VAStatus rk_Terminate(VADriverContextP ctx) {
         if (d->surfaces[i].frame) mpp_frame_deinit(&d->surfaces[i].frame);
         if (d->surfaces[i].zc_frame) mpp_frame_deinit(&d->surfaces[i].zc_frame);
         if (d->surfaces[i].zc_prev)  mpp_frame_deinit(&d->surfaces[i].zc_prev);
-        fence_surface_free(&d->surfaces[i]);
+        fence_surface_free(d, &d->surfaces[i]);
         if (d->surfaces[i].prime_fd >= 0) close(d->surfaces[i].prime_fd);
         if (d->surfaces[i].priv_buf)   mpp_buffer_put(d->surfaces[i].priv_buf);
         if (d->surfaces[i].priv_group) mpp_buffer_group_put(d->surfaces[i].priv_group);
@@ -976,8 +977,9 @@ static void import_cpu_access(int fd, bool begin) {
  *    handles belong to an fd (epoch); a surface re-imports its buffer when the epoch or the buffer changed.
  *  - vgem must be loaded before the client starts (Chromium's GPU sandbox enumerates /dev/dri/renderD* at start) and
  *    is found by driver name, never by node number.  Never rmmod it while a buffer that carried a fence is alive.
- *  - On wherever a vgem render node exists (RKVA_FENCE unset, auto or vgem); any other value turns it off; AV1 only;
- *    only surfaces whose buffer the client holds. */
+ *  - On for an AV1 decoder whose output thread runs, wherever a vgem render node exists (RKVA_FENCE unset, auto, vgem,
+ *    1, on or yes; off, 0 or no, and anything else, turn it off); decided once per decoder (fence_on); only surfaces
+ *    whose buffer the client holds. */
 #include <drm/drm.h>       /* the kernel's uapi copy (linux-libc-dev): GEM close, PRIME import, version */
 #include <poll.h>
 struct rk_vgem_fence_attach { __u32 handle; __u32 flags; __u32 out_fence; __u32 pad; };
@@ -1141,10 +1143,9 @@ static void fence_attach(RKContext *c, RKDriver *d, VAContextID cid, VASurfaceID
     fence_signal_locked(s, "replaced before its picture was submitted");   /* should not happen: the gen bump released it */
     if (s->vg_handle && (s->vg_epoch != c->vg_epoch || s->vg_prime_fd != s->prime_fd)) {
         /* another buffer behind the surface (surface_grow), or a handle on another decoder's fd: close it where it
-           lives.  That fd is open: every close of a vgem fd forgets its handles first (fence_ctx_close). */
-        struct drm_gem_close gc = { .handle = s->vg_handle };
-        ioctl(s->vg_hfd1 - 1, DRM_IOCTL_GEM_CLOSE, &gc);
-        s->vg_handle = 0;
+           lives (unless another surface still holds it).  That fd is open: every close of a vgem fd forgets its
+           handles first (fence_ctx_close). */
+        vg_handle_close(d, s);
     }
     if (!s->vg_handle) {
         struct drm_prime_handle ph = { .fd = s->prime_fd };
@@ -1229,12 +1230,29 @@ static bool sync_file_wait(int fd, int ms) {
     int r = poll(&pf, 1, ms);
     return r > 0 && (pf.revents & POLLIN);
 }
+/* Another live surface holding the same GEM handle on the same fd: vgem gives one handle per (fd, buffer), so a
+   client with two surfaces on one dma-buf shares it, and the first GEM_CLOSE would take it from the other (DRM then
+   hands the number to the next import).  Read without the other surfaces' locks (surfaces have no lock order among
+   themselves); a missed close only leaves the handle to its fd's close. */
+static bool vg_handle_shared(RKDriver *d, const RKSurface *s) {
+    for (int i = 0; i < MAX_SURFACES; i++) {
+        const RKSurface *o = &d->surfaces[i];
+        if (o != s && o->used && o->vg_handle == s->vg_handle && o->vg_hfd1 == s->vg_hfd1 && o->vg_epoch == s->vg_epoch)
+            return true;
+    }
+    return false;
+}
+static void vg_handle_close(RKDriver *d, RKSurface *s) {
+    if (!vg_handle_shared(d, s)) { struct drm_gem_close gc = { .handle = s->vg_handle }; ioctl(s->vg_hfd1 - 1, DRM_IOCTL_GEM_CLOSE, &gc); }
+    s->vg_handle = 0;
+}
 /* The surface goes away: release its fence and its vgem handle (both on fds that are still open: a decoder closes
-   its fd only after fence_ctx_close has cleared them from its surfaces).  s->lock NOT held. */
-static void fence_surface_free(RKSurface *s) {
+   its fd only after fence_ctx_close has cleared them from its surfaces).  Called with s->lock held (DestroySurfaces),
+   or at teardown with every thread stopped. */
+static void fence_surface_free(RKDriver *d, RKSurface *s) {
     if (s->vg_snap1)  { close(s->vg_snap1 - 1); s->vg_snap1 = 0; }
     if (s->vg_fence)  { struct rk_vgem_fence_signal sg = { .fence = s->vg_fence };  ioctl(s->vg_sigfd1 - 1, RK_IOCTL_VGEM_FENCE_SIGNAL, &sg); s->vg_fence = 0; }
-    if (s->vg_handle) { struct drm_gem_close gc = { .handle = s->vg_handle }; ioctl(s->vg_hfd1 - 1, DRM_IOCTL_GEM_CLOSE, &gc); s->vg_handle = 0; }
+    if (s->vg_handle) vg_handle_close(d, s);
 }
 /* The decoder goes away (DestroyContext, Terminate): release its pending fences, forget the handles that live on its fd
    (they die with it), close the fd.  Caller holds out_lock, or is tearing the driver down. */
@@ -1406,7 +1424,7 @@ static VAStatus rk_DestroySurfaces(VADriverContextP ctx,
         if (s->zc_frame)   mpp_frame_deinit(&s->zc_frame);   /* routed between the take and out_lock */
         if (s->zc_prev)    mpp_frame_deinit(&s->zc_prev);
         pthread_mutex_lock(&s->lock);            /* a rotation or decoder teardown clears handles under this lock */
-        fence_surface_free(s);
+        fence_surface_free(d, s);
         pthread_mutex_unlock(&s->lock);
         if (s->prime_fd >= 0) close(s->prime_fd);
         if (s->priv_buf)   { mpp_buffer_put(s->priv_buf);        s->priv_buf   = NULL; }
