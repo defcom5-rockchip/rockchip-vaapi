@@ -305,6 +305,7 @@ typedef struct {
        broken, since the last "fence:" summary line */
     unsigned        fence_ok, fence_busy, fence_err, fence_late, fence_cycle;
     long long       fence_sweep_us;   /* the output thread's last watchdog sweep (rk_now_us) */
+    bool            fence_on;         /* this decoder fences: AV1, output thread running, vgem present (set once at create) */
     unsigned        fence_sf, fence_sfcut;   /* busy buffers fenced through a sync file; their reader waits that hit the bound */
     int             vg_fd1;         /* this decoder's vgem fd + 1 (0 = none yet): its fence ids and GEM handles live and die with it */
     unsigned        vg_epoch;       /* identifies vg_fd1 across re-opens: a surface's handle is valid only while the epochs match */
@@ -1128,8 +1129,8 @@ static bool fence_attach_sf(RKContext *c, RKSurface *s, int vfd, VASurfaceID sid
    goes to MPP, so no output can land before the fence is on the buffer.  Only for a buffer the client holds: an
    imported surface, or a placeholder the client exported before decoding into it (pre_exported). */
 static void fence_attach(RKContext *c, RKDriver *d, VAContextID cid, VASurfaceID sid) {
-    if (!fence_mode() || !c->out_started) return;   /* the output thread signals and its watchdog backs it up: without
-                                                       it (RKVA_SYNC_POLL=1, or a failed start) no fences */
+    if (!c->fence_on) return;                    /* AV1 with its output thread (it signals, its watchdog backs it up)
+                                                    and vgem present, decided at CreateContext */
     RKSurface *s = surface_by_id(d, sid);
     if (!s || !(s->imported || s->pre_exported) || s->prime_fd < 0) return;
     int vfd = fence_ctx_fd(c, d, cid);
@@ -1623,6 +1624,9 @@ static VAStatus rk_CreateContext(VADriverContextP ctx,
         c->used      = true;
         pthread_mutex_unlock(&c->out_lock);
         out_thread_start(c, d);
+        /* decided once: the copy rules and the attach must agree for the decoder's whole life (out_started is
+           cleared at teardown), and the cheap checks go first so other codecs never probe for vgem */
+        c->fence_on = coding == MPP_VIDEO_CodingAV1 && c->out_started && fence_live();
 
         *out_id = CONTEXT_ID_BASE + i;
         return VA_STATUS_SUCCESS;
@@ -2295,8 +2299,7 @@ static void assign_mpp_frame(MppFrame frame, RKContext *c, RKDriver *d)
     /* an imported surface: the copy writes the client's dma-buf, which wants its CPU access announced (MPP's fd of
        the buffer is valid while we hold dbuf) */
     int sync_fd = (dbuf && s->imported) ? mpp_buffer_get_fd(dbuf) : -1;
-    bool live = fence_live() && c->coding == MPP_VIDEO_CodingAV1 && c->out_started;   /* where fences can exist (AV1, with
-                                                                                          the output thread); else 4.5.0's path */
+    bool live = c->fence_on;                     /* where fences can exist; else 4.5.0's path */
     long long readers_us = -1;
     if (fenced && snap >= 0) {
         /* fenced through a sync file because GPU jobs still read the buffer at attach: wait for exactly those.  They
@@ -2400,7 +2403,7 @@ static void *out_thread_main(void *arg) {
         }
         /* write-fence watchdog: AV1 decoders only (no other codec attaches fences), every 100 ms (its limit is
            500 ms), under out_lock like every routing: DestroySurfaces frees a surface's fence and lock holding it */
-        if (c->coding == MPP_VIDEO_CodingAV1 && fence_live()) {
+        if (c->fence_on) {
             long long now = rk_now_us();
             if (now - c->fence_sweep_us >= 100000) {
                 c->fence_sweep_us = now;
