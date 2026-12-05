@@ -79,10 +79,11 @@ static int rga_read_fence(int dmabuf_fd, bool no_infence)
 }
 static void rga_fence_done(int fence)
 {
-    /* librga closes in_fence_fd only for an RGA_BLIT_ASYNC job (core/NormalRga.cpp); these blits are synchronous
-       (sync_mode left 0 = RGA_BLIT_SYNC), so the fence is still ours.  Checking with fcntl() first could close an fd
-       another thread had just been given that number. */
-    if (fence >= 0)
+    /* Who closes the in-fence depends on the pair: librga closes it itself only for RGA_BLIT_ASYNC jobs, and only when
+       the kernel's RGA driver is 1.3.0 or newer (user_close_fence); older RGA drivers close it in the kernel during the
+       submit.  These blits are synchronous, so on current pairs the fd is still ours; close it only if it is still
+       open.  (A number reused in between cannot be told apart; an fd-free wait would avoid the question.) */
+    if (fence >= 0 && fcntl(fence, F_GETFD) != -1)
         close(fence);
 }
 /* Only the two RGA3 cores sit behind an IOMMU on the RK3588 (rk3588s.dtsi:
