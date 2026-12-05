@@ -1026,6 +1026,15 @@ static int fence_ctx_fd(RKContext *c, RKDriver *d, VAContextID cid) {
     if (c->vg_fd1 && c->vg_attached >= FENCE_ROTATE && !fence_ctx_pending(d, cid)) {
         int nfd = open(vgem_path, O_RDWR | O_CLOEXEC);
         if (nfd >= 0) {
+            /* the surfaces' handles on the old fd die with it: forget them first, or a later GEM_CLOSE would land on
+               whatever file reuses that fd number (another decoder's vgem fd, the GPU driver's) */
+            for (int i = 0; i < MAX_SURFACES; i++) {
+                RKSurface *s = &d->surfaces[i];
+                if (!s->used || s->vg_epoch != c->vg_epoch) continue;
+                pthread_mutex_lock(&s->lock);
+                if (s->vg_epoch == c->vg_epoch) s->vg_handle = 0;
+                pthread_mutex_unlock(&s->lock);
+            }
             close(c->vg_fd1 - 1);
             LOG("fence: context 0x%x: vgem fd re-opened after %u fences", cid, c->vg_attached);
             c->vg_fd1 = nfd + 1; c->vg_epoch = __atomic_add_fetch(&vg_epoch_next, 1, __ATOMIC_RELAXED); c->vg_attached = 0;
