@@ -1,7 +1,8 @@
 # Number Nine logo
 
 The mark is a 9 whose tail is a red chili pepper. The 9 is for Number Nine, and the pepper for Number Nine's "Pepper"
-co-processor graphics boards (from 1986), after which releases 3.5.0 to 4.5.0 are named. The bowl is woven in the
+co-processor graphics boards (from 1986), after which releases 3.0.0 to 4.5.0 are named (5.0.0 is named after
+Number Nine's Imagine 128). The bowl is woven in the
 Plaid tartan.
 
 ## Files

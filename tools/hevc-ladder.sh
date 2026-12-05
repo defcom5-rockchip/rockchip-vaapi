@@ -9,7 +9,7 @@
 #   2. NO fallback marker anywhere in the run ("Attempting next decoding method",
 #      "Using software decoding", "Could not copy back") -- catches a MID-RUN fallback,
 #      which is the case that slipped through and produced a software-vs-software
-#      "0.00 MATCH" for PC Claude
+#      "0.00 MATCH" in an earlier test run
 #   3. the driver actually assigned frames (assign_mpp_frame count > 0 in RK_VAAPI_LOG)
 set -u
 F="$1"; N="${2:-48}"; S="${3:-3}"; DRV="${DRV:-$HOME/deepink-test}"
