@@ -42,7 +42,7 @@ Key features:
 - Surfaces imported from a client's dma-buf (`DRM_PRIME`, `DRM_PRIME_2`) are honoured, so Chrome and Chromium no longer
   freeze the picture at a mid-stream codec switch; a request the driver cannot honour is refused instead of getting a
   private buffer (v4.5.0 "Pepper Pro", KI-23)
-- A dma-buf write fence on every buffer Chrome and Chromium import, signalled when the decoded picture has landed in it,
+- AV1: a dma-buf write fence on every buffer Chrome and Chromium import, signalled when the decoded picture has landed in it,
   so the GPU, the compositor and the display controller wait for the copy instead of showing a band of the previous
   picture in demanding AV1 scenes (v5.0.0 "Imagine 128", KI-16; measured in Chrome, Chromium takes the same path but
   was not run; needs the kernel's `vgem` module)
@@ -323,8 +323,10 @@ Chromium compositing a buffer whose copy is still running in a demanding scene (
 is closed in 5.0.0 by a dma-buf write fence: before an AV1 picture goes to MPP the driver attaches a `vgem` fence to the
 buffer the picture will land in and signals it when the copy is done, so the GPU, the compositor and the display
 controller wait for the picture on their side (`RKVA_FENCE`, on wherever a `vgem` render node exists; `off` restores
-4.5.0's picture path). Only buffers the client holds are fenced; clients that wait on their pictures (Firefox, mpv,
-FFmpeg) take the 4.5.0 path apart from the RGA in-fence (see the 5.0.0 changelog).
+4.5.0's picture path). Only AV1 pictures and only buffers the client holds are fenced, and only while the decoder's
+output thread runs (`RKVA_SYNC_POLL=1` turns the fence off); clients that wait on their pictures (Firefox, mpv, FFmpeg)
+and the other codecs keep the 4.5.0 path, except that RGA copies now wait for the GPU's read fences on their
+destination (see the 5.0.0 changelog).
 
 ### Environment switches
 
@@ -337,11 +339,11 @@ unless a value is listed.
 | `RKVA_HIDE_10BIT` | off | hide the 10-bit profiles | a client that cannot present P010 |
 | `RKVA_HIDE_AV1` | off | hide AV1 | an AV1 problem you want to route around |
 | `RKVA_ZERO_COPY=0` | on | 8-bit frames are copied into the surface instead of exporting MPP's buffer | a client that shows a stale 8-bit picture |
-| `RKVA_SYNC_POLL=1` | off | the 1 ms polling vaSyncSurface of 3.0.0 instead of the output thread | to compare with 3.0.0 |
+| `RKVA_SYNC_POLL=1` | off | the 1 ms polling vaSyncSurface of 3.0.0 instead of the output thread; also turns the write fence off | to compare with 3.0.0 |
 | `RKVA_PACE=n` (0–7) | 2 | AV1 pacing depth for clients that never wait on a picture; `0` = off | Chromium old-picture/green flashes |
 | `RKVA_PACE_START=n` (0–64, or `all`) | 25 | shown pictures a new decoder decodes before vaEndPicture returns; `all` = every picture | start/switch flicker vs dropped frames |
 | `RKVA_PACE_START_MS=n` (≤ 10000) | 0 | the start window also lasts at least this long | slow starts |
-| `RKVA_FENCE=auto`/`vgem`/`off` | auto | a dma-buf write fence on each buffer the client holds (Chrome/Chromium import theirs), signalled when the picture has landed, so GPU and compositor wait for the copy; needs the kernel's `vgem` module loaded before the browser starts (`modprobe vgem`); `auto` and `vgem` are the same, `off` or any other value = the 4.5.0 behaviour | AV1 flicker in demanding scenes (KI-16) |
+| `RKVA_FENCE=auto`/`off` | auto | AV1: a dma-buf write fence on each buffer the client holds (Chrome/Chromium import theirs), signalled when the picture has landed, so GPU and compositor wait for the copy; needs the kernel's `vgem` module loaded before the browser starts (`modprobe vgem`); `auto`, `vgem`, `1`, `on`, `yes` = on, `off`, `0`, `no` = the 4.5.0 behaviour (anything else is logged and means off) | AV1 flicker in demanding scenes (KI-16) |
 | `RKVA_AV1_NO_DEFER` | off | never use MPP's deferred refresh (always re-decode) | to compare with other MPP builds |
 | `RKVA_RGA_P010=0` / `RKVA_RGA_COPY=1` | RGA for 10-bit, CPU for 8-bit | choose the copy engine | RGA problems |
 | `RKVA_AV1_WRITER_DEBUG=1`/`2`, `RKVA_DUMP_AV1=file` | off | AV1 bit-writer warnings / dump the stream sent to MPP | AV1 stream problems |

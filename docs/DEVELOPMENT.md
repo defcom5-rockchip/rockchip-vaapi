@@ -485,11 +485,15 @@ unfenced AV1 copy in fence mode waits with a
 bounded `poll()` and, past the bound, releases the decoder's pending fences (a GPU reader of that buffer can be queued
 behind one of them: a cycle this thread alone could not break, seen as a 10 s stall before the bound existed); every
 path a picture can take releases its fence (gen bumps, `av1_refuse`, no-output pictures, teardown, a 500 ms watchdog on
-the output thread, under `out_lock` like every routing); one vgem fd per decoder, re-opened after `FENCE_ROTATE` fences
-at a moment with none pending, because vgem never frees a signalled fence's id slot while the fd lives (the surfaces'
-handles on the old fd are forgotten first: a later `GEM_CLOSE` would hit whatever file reuses the number). The
-fence-mode copy rules apply to AV1 only; other codecs keep 4.5.0's copy path. `RKVA_FENCE` unset, `auto` or `vgem` =
-on, anything else = off; the node is found by driver name. Evidence: `evidence/2026-12-03-write-fence/`.
+the output thread, AV1 decoders only, every 100 ms, under `out_lock` like every routing); one vgem fd per decoder,
+re-opened after `FENCE_ROTATE` fences at a moment with none pending, because vgem never frees a signalled fence's id
+slot while the fd lives (the rotation runs `fence_ctx_close` under a `trylock` of `out_lock`: the surfaces' handles on
+the old fd are forgotten under their locks before it closes, so no `GEM_CLOSE` can hit a reused number). Fences only
+for AV1, only while the output thread runs (`RKVA_SYNC_POLL=1` = none); the fence-mode copy rules follow the same
+condition, and other codecs keep 4.5.0's copy path. A vgem import that fails with `ENOMEM` is retried up to
+`FENCE_IMPORT_TRIES` times per surface. `RKVA_FENCE` unset, `auto`, `vgem`, `1`, `on`, `yes` = on, `off`, `0`, `no` =
+off, anything else logged and off; the node is found by driver name. `surface_import` tells a dma-buf by `fstatfs`
+(`DMA_BUF_MAGIC`), so a re-import never waits on the buffer's fences. Evidence: `evidence/2026-12-03-write-fence/`.
 
 ## Firefox process model
 

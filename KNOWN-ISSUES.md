@@ -515,7 +515,8 @@ imported, copied there by the driver) shows its previous content (or green on a 
   88 busy pictures were fenced through a sync file.
   Needs `vgem` loaded before the browser starts (Chromium's GPU
   sandbox lists the render nodes at start); without it the driver logs "no vgem render node" and behaves as 4.5.0.
-  `RKVA_FENCE=off` restores 4.5.0's picture path. Not covered: Chromium (same path, not run); GStreamer, which also
+  `RKVA_FENCE=off` restores 4.5.0's picture path (so does `RKVA_SYNC_POLL=1`, which has no output thread to signal
+  the fences). Not covered: Chromium (same path, not run); GStreamer, which also
   exports its surfaces before decoding and so gets the fence (not run); a stream with film grain (the fence goes on
   the display surface there, by design, untested); the Mali blob stack and the RK3588S boards (Panthor on the Orange
   Pi 5 Plus only). Firefox, mpv and FFmpeg were not re-measured for 5.0.0.

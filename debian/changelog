@@ -23,20 +23,21 @@ rockchip-vaapi (5.0.0-1) resolute; urgency=medium
     and the copy waits only for the readers of the snapshot. In the board
     runs every such picture (1,152 in seven runs) was fenced this way.
   * The fence comes from the kernel's vgem driver. It is on wherever a vgem
-    render node exists (RKVA_FENCE unset, auto or vgem); RKVA_FENCE=off, or
-    any other value, turns it off. vgem must be loaded before the browser
+    render node exists (RKVA_FENCE unset, auto, vgem, 1, on or yes) and the
+    decoder's output thread runs (RKVA_SYNC_POLL=1 turns it off);
+    RKVA_FENCE=off, 0 or no turns it off, and any other value is logged and
+    means off. vgem must be loaded before the browser
     starts: INSTALL.md shows how, now and at every boot. Kernels built
     without CONFIG_DRM_VGEM (Armbian's 6.1 vendor kernel for RK3588 is one)
     need the module built first; without it the driver works as 4.5.0 did.
-  * RGA copies (the 10-bit NV15 -> P010 lane, RKVA_RGA_COPY=1): with the
-    fence off they now wait for every fence on the destination, the GPU's
-    read fences included (until now they asked for the write fences only);
-    with the fence on they take no in-fence, and a copy into a buffer the
-    client holds waits for its GPU readers first (bounded). Not measured:
-    the board runs were 8-bit and used the CPU copy.
+  * RGA copies (the 10-bit NV15 -> P010 lane, on by default; the 8-bit copy
+    with RKVA_RGA_COPY=1) now wait for every fence on the destination, the
+    GPU's read fences included; until now they asked for the write fences
+    only. The exception is an AV1 copy into a buffer the client holds while
+    the fence is on: it waits for the buffer's GPU readers before the copy
+    (bounded) and takes no in-fence, which could be one of the driver's own.
   * Clients that wait on their pictures (Firefox, mpv, FFmpeg) and H.264,
-    HEVC, VP8 and VP9 take the 4.5.0 path apart from the RGA in-fence above;
-    they were not re-measured for this release.
+    HEVC, VP8 and VP9 take the 4.5.0 path apart from the RGA in-fence above.
   * Vendor string: Rockchip MPP VA-API Driver 5.0.0 Number Nine "Imagine 128"
     (defcom5). Named after Number Nine's Imagine 128 of 1994, generally called
     the first 128-bit graphics card.
