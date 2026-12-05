@@ -414,17 +414,20 @@ content, and low-delay playback (WebRTC, WebCodecs) may show stale frames. 3.0.0
 **Workaround:** Plaid Pi's MPP (`+pd32` or later) on RK3588 — published for Ubuntu 24.04 and 26.04 at
 https://github.com/defcom5-rockchip/mpp/releases/tag/pd35.
 
-## KI-16: AV1 in Chrome/Chromium — a band of an old frame mid-stream when the browser runs out of decoded pictures — FIXED in v5.0.0
+## KI-16: AV1 in Chrome/Chromium — a band of an old frame in demanding scenes, composited before the picture had landed — FIXED in v5.0.0
 
 **Status:** fixed in v5.0.0 (a dma-buf write fence, below) · start-up flicker fixed in 3.5.0 · the mid-stream case
 measured on 4.5.0's import path 2026-12-02 and its fix measured 2026-12-03 to 12-05 (5.0.0: 267 flashes per six-minute
-run of hard scenes without the fence, 0–1 with it in seven runs, no frames lost, no freeze, no flicker seen by eye;
-the two earlier builds left 43 and 21–40; details in `evidence/2026-12-03-write-fence/`)
+run of hard scenes without the fence, 0–1 with it in seven runs, no more dropped frames than without it, no freeze;
+no flicker seen by eye with an MPP build not published yet; the first build left 42–66 on the same stretch, the
+second 21–40; measured in Chrome, Chromium takes the same path but was not run; details in
+`evidence/2026-12-03-write-fence/`)
 
 Chrome and Chromium never wait for a picture they decoded: they sync each surface once, when they import it, and
 composite its dma-buf whenever the picture is due; vaapi_wrapper.cc even notes that vaEndPicture "should not be
-blocking ... evidence points to it actually waiting". MPP has no dma-buf fence, so a picture composited before MPP has
-written it shows the surface's previous content (or green on a surface's first use).
+blocking ... evidence points to it actually waiting". Neither MPP nor, up to 4.5.0, the driver put a dma-buf fence on
+the buffer, so a buffer composited before the picture has landed in it (decoded by MPP and, for a buffer the browser
+imported, copied there by the driver) shows its previous content (or green on a surface's first use).
 
 - **Playback start and quality switches — fixed in 3.5.0.** A new decoder (start, every YouTube quality step) decodes
   its first 25 shown pictures before vaEndPicture returns (`RKVA_PACE_START`). 3.0.0 and the 3.5.0 release candidates
@@ -433,14 +436,14 @@ written it shows the surface's previous content (or green on a surface's first u
   launches with the earlier candidate, none seen in 10 with 3.5.0; a Media Source Extensions 1080p→4K start/switch
   frame checker: 0 bad frames in every start and switch window. Not measured with other MPP builds (there the start
   window re-decodes instead).
-- **Still open: a rare old frame mid-stream.** When Chromium's renderer runs dry — a heavy 4K KEY frame (100-155 ms in
+- **Mid-stream (3.5.0 to 4.5.0; fixed in 5.0.0, below).** When Chromium's renderer runs dry — a heavy 4K KEY frame (100-155 ms in
   the decoder), a hard stretch of the video — it shows each picture as soon as it has it, sometimes before the decode
   has landed: one old frame for one or two screen refreshes, occasionally in 4K60 tests (the 3.5.0 candidates alike;
   3.0.0 showed more). 3.5.0 also closes one driver-side way for this to happen (a frame finishing after its surface was
   re-targeted), so it may now be rarer. Waiting for every picture (`RKVA_PACE_START=all`) closes it but drops 17-22 % of 4K60
-  frames. Next version: a dma-buf fence on each surface (Rockchip's Chromium patches report the Mali blob's implicit
-  sync as unreliable, so this needs testing), or choosing MPP's reference slots in the driver so no picture is ever
-  held. Firefox, mpv and FFmpeg wait on their pictures and are not affected.
+  frames. 5.0.0 puts a dma-buf write fence on the buffer instead (below; on Panthor; Rockchip's Chromium patches
+  report the Mali blob's implicit sync as unreliable, and that stack was not tested). Firefox, mpv and FFmpeg wait on
+  their pictures and are not affected.
 - **Measured on the import path (4.5.0, KI-23), 2026-12-02: not rare in demanding scenes.** Orange Pi 5 Plus (Plaid Pi
   Plus 7.5 image, Mesa Panthor, MPP `+pd35`), Chrome 158, YouTube 4K60 AV1 8-bit. In every run that flickered YouTube
   had started the video in VP9 or H.264 and then switched to AV1, the case in which Chromium imports its own buffers
@@ -474,15 +477,17 @@ written it shows the surface's previous content (or green on a surface's first u
   driver takes a snapshot of those readers (`DMA_BUF_IOCTL_EXPORT_SYNC_FILE`), attaches its vgem fence
   as a READ fence (vgem allows that while only readers are pending) and imports everything back as WRITE fences
   (`DMA_BUF_IOCTL_IMPORT_SYNC_FILE`); later GPU reads then wait for the copy, and the copy waits for the snapshot's
-  readers only, which were submitted before the fence existed and so cannot wait on one this driver signals later.
+  readers only, which were submitted before the fence existed and so cannot wait on it (through the GPU's queue order
+  one can still sit behind a job that waits on another of our fences; the 40 ms bound below covers that).
   If that fails too, the picture is copied unfenced after a bounded wait for its readers. Fences are released on every path a picture can take (copy done, surface
   re-targeted, nothing coming for it, teardown, a 500 ms watchdog; vgem's own expiry is 10 s). One vgem fd per
   decoder, re-opened after 20000 fences, because vgem keeps a signalled fence's id until the fd closes. Measured
   2026-12-03 on the Orange Pi 5 Plus (Plaid Pi Plus 7.5, Mesa Panthor, Chrome 158, GPU sandbox on, 3840×2160@120),
   YouTube's own 4K60 AV1 stream through a page that reproduces its VP9→AV1 switch and keeps an audio clock, scanout
   recorder on, positions 38:45–42:55: stale-band flashes 267 without the fence, 43 with the first build (eagle 75 → 11,
-  snow 175 → 30), dropped frames 3.9 % in both, 14,235 fences attached, 165 refused busy, 0 failed. Of the 43, 34
-  had a busy picture's unfenced copy ending in the 60 ms before them, and 8 only a copy on one of the placeholder
+  snow 175 → 30), dropped frames 3.9 % in both, 14,235 fences attached, 165 refused busy, 0 failed (fence counts from
+  the driver's summary line, written every 600 pictures). Of the 43, 34 had a busy picture's unfenced copy ending
+  60 ms before to 25 ms after them, and 8 only a copy on one of the placeholder
   surfaces Chromium adds after the switch, which that build did not fence (the second build does). The soak's first
   run on that build (the longer 2290–2655
   stretch, 365 s) gave 49 flashes, 3.0 % dropped, and two stalls of 10 s: an unfenced copy waiting for a GPU job
@@ -499,17 +504,21 @@ written it shows the surface's previous content (or green on a surface's first u
   0, 0, 0, 1, 1, 0 and 0 in seven runs with it on (the last starting in AV1); all 1,152 busy pictures fenced through a
   sync file, none unfenced (Chrome's GPU reads carry READ fences, as the path needs); the copy's wait for those readers
   6–7 µs in the typical case, 7.7 ms at most, never at its 40 ms bound; dropped frames 2.6–2.8 % with the fence, 2.7 %
-  without; no stall over 0.5 s; kernel memory flat. The two flashes left had only fenced copies near them and were
-  small: each repeated the picture just before the previous one and differed little from it, while the fence-off
-  flashes show pictures up to 14 screen updates old and differ far more. Most likely a repeated frame that the
-  recorder's test catches, not an unfinished copy. By eye (2026-12-05, the same stretch on 5.0.0 at 3840×2160@120,
-  sound on, MPP `+pd36`, no recorder): no flicker in either scene ("no flicker with fix on", said during the eagle;
+  without; no stall over 0.5 s; kernel memory flat. Three more runs with an MPP build not published yet (`+pd36`)
+  left 2, 0 and 0 flashes and dropped 0.8–0.9 %. The flashes left had only fenced copies near them and were small:
+  each repeated the picture just before the previous one, differing from it by 0.9–6.7 on the recorder's scale, while
+  the fence-off flashes show pictures 1 to 14 or more screen updates old and differ by 6.5 and up (median 16.7). Most
+  likely a repeated frame that the recorder's test catches, not an unfinished copy. By eye (2026-12-05, the same
+  stretch with the rc2 binary, the code of 5.0.0, at 3840×2160@120, sound on, the unpublished MPP `+pd36`, no
+  recorder): no flicker in either scene ("no flicker with fix on", said during the eagle;
   "the snow looked clean too"). That viewing dropped 1.0 % of its frames (none in the eagle), with no stall, and all
   88 busy pictures were fenced through a sync file.
   Needs `vgem` loaded before the browser starts (Chromium's GPU
   sandbox lists the render nodes at start); without it the driver logs "no vgem render node" and behaves as 4.5.0.
-  `RKVA_FENCE=off` restores 4.5.0. Not covered: a stream with film grain (the fence goes on the display surface there,
-  by design, untested), and the Mali blob stack (Panthor only).
+  `RKVA_FENCE=off` restores 4.5.0's picture path. Not covered: Chromium (same path, not run); GStreamer, which also
+  exports its surfaces before decoding and so gets the fence (not run); a stream with film grain (the fence goes on
+  the display surface there, by design, untested); the Mali blob stack and the RK3588S boards (Panthor on the Orange
+  Pi 5 Plus only). Firefox, mpv and FFmpeg were not re-measured for 5.0.0.
 
 ---
 
@@ -746,7 +755,7 @@ hides AV1 from it, which should keep YouTube on VP9 so that no switch happens (n
 
 After a playback in which many frames dropped, YouTube's player can cap AV1 at 60 frames a second below 2160p. The
 site's local storage then holds `yt-player-performance-cap` = `{"1p60":2159}` and
-`yt-player-performance-cap-active-set` = `["1p60"]`, kept 30 days. From then on 2160p60 plays as VP9 in that browser
+`yt-player-performance-cap-active-set` = `["1p60"]`, each stored with an expiry 30 days after it was set. From then on 2160p60 plays as VP9 in that browser
 profile, while AV1 at 1440p60 and at 2160p30 still plays and Firefox (its own storage) keeps getting AV1 at 2160p60:
 it looks like a decoder limit and is not one. Seen 2026-12-05 on an Orange Pi 5 Plus with Chrome 158: the cap was set
 during a session with the 4.5.0 driver; Chrome's own record for AV1 2160p60 (the profile's `shared_proto_db`, which
@@ -754,7 +763,8 @@ during a session with the 4.5.0 driver; Chrome's own record for AV1 2160p60 (the
 2160p60 back. To remove them and stay signed in: on youtube.com open the console (F12; type `allow pasting` if Chrome
 asks), run
 `localStorage.removeItem('yt-player-performance-cap'); localStorage.removeItem('yt-player-performance-cap-active-set')`
-and reload. Or wait 30 days. Heavy drops set the cap again. The keys' meaning ("1" = AV1, "p60" = 60 fps, 2159 =
+and reload (one console line). Or wait 30 days. Heavy drops are likely to set the cap again; we saw it set during
+such a session. The keys' meaning ("1" = AV1, "p60" = 60 fps, 2159 =
 below 2160p) is read from their values, not from YouTube's code.
 
 ## Reporting
