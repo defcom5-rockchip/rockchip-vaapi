@@ -326,7 +326,7 @@ controller wait for the picture on their side (`RKVA_FENCE`, on wherever a `vgem
 4.5.0's picture path). Only AV1 pictures and only buffers the client holds are fenced, and only while the decoder's
 output thread runs (`RKVA_SYNC_POLL=1` turns the fence off); clients that wait on their pictures (Firefox, mpv, FFmpeg)
 and the other codecs keep the 4.5.0 path, except that RGA copies now wait for the GPU's read fences on their
-destination (see the 5.0.0 changelog).
+destination and a picture whose surface was destroyed in flight is dropped (see the 5.0.0 changelog).
 
 ### Environment switches
 
@@ -343,7 +343,7 @@ unless a value is listed.
 | `RKVA_PACE=n` (0–7) | 2 | AV1 pacing depth for clients that never wait on a picture; `0` = off | Chromium old-picture/green flashes |
 | `RKVA_PACE_START=n` (0–64, or `all`) | 25 | shown pictures a new decoder decodes before vaEndPicture returns; `all` = every picture | start/switch flicker vs dropped frames |
 | `RKVA_PACE_START_MS=n` (≤ 10000) | 0 | the start window also lasts at least this long | slow starts |
-| `RKVA_FENCE=auto`/`off` | auto | AV1: a dma-buf write fence on each buffer the client holds (Chrome/Chromium import theirs), signalled when the picture has landed, so GPU and compositor wait for the copy; needs the kernel's `vgem` module loaded before the browser starts (`modprobe vgem`); `auto`, `vgem`, `1`, `on`, `yes` = on, `off`, `0`, `no` = the 4.5.0 behaviour (anything else is logged and means off) | AV1 flicker in demanding scenes (KI-16) |
+| `RKVA_FENCE=auto`/`off` | auto | AV1: a dma-buf write fence on each buffer the client holds (Chrome/Chromium import theirs), signalled when the picture has landed, so GPU and compositor wait for the copy; needs the kernel's `vgem` module loaded before the browser starts (`modprobe vgem`); unset or empty, `auto`, `vgem`, `1`, `on`, `yes` = on; `off`, `0`, `no` = the 4.5.0 behaviour (anything else is logged and means off) | AV1 flicker in demanding scenes (KI-16) |
 | `RKVA_AV1_NO_DEFER` | off | never use MPP's deferred refresh (always re-decode) | to compare with other MPP builds |
 | `RKVA_RGA_P010=0` / `RKVA_RGA_COPY=1` | RGA for 10-bit, CPU for 8-bit | choose the copy engine | RGA problems |
 | `RKVA_AV1_WRITER_DEBUG=1`/`2`, `RKVA_DUMP_AV1=file` | off | AV1 bit-writer warnings / dump the stream sent to MPP | AV1 stream problems |

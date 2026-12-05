@@ -420,7 +420,8 @@ https://github.com/defcom5-rockchip/mpp/releases/tag/pd35.
 measured on 4.5.0's import path 2026-12-02 and its fix measured 2026-12-03 to 12-05 (5.0.0: 267 flashes per six-minute
 run of hard scenes without the fence, 0–1 with it in seven runs, no more dropped frames than without it, no freeze;
 no flicker seen by eye with an MPP build not published yet; the first build left 42–66 on the same stretch, the
-second 21–40; measured in Chrome, Chromium takes the same path but was not run; details in
+second 21–40; the release code (rc2 plus review fixes) re-run with the unpublished MPP: 0, 0, 0 in three runs, 0.8–1.0 %
+dropped; measured in Chrome, Chromium takes the same path but was not run; details in
 `evidence/2026-12-03-write-fence/`)
 
 Chrome and Chromium never wait for a picture they decoded: they sync each surface once, when they import it, and

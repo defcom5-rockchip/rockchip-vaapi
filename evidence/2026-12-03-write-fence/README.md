@@ -140,3 +140,25 @@ Plaid Pi's MPP `+pd36` was installed: the +pd35 build plus a parser fix that rem
 - Not tested: VP9 on the import path, which the fence does not cover (720 copies a run in the 20 s VP9 lead-in, on 23
   surfaces, no flash near any of them); film grain streams; Chromium; streams other than itag 401; 1080p; a boot
   without vgem. Nobody watched the screen during the recorder runs; their counts come from the recorder.
+
+## Release code (4.6.0-rc2 plus three rounds of review fixes), 2026-12-05 18:19-19:32
+
+Four reviewers, then two more rounds of two, went over the release; their code findings were fixed, one commit each
+(`git log 90900c1..` lists them): the vgem fd rotation forgets the old fd's handles under `out_lock` and opens the new
+fd first; the watchdog runs under `out_lock`, for AV1 decoders only, every 100 ms; the fence and its copy rules are
+decided once per decoder (AV1, output thread running, vgem present); a refused packet releases its fence at once; a vgem
+import is retried after ENOMEM or EINTR, three times in a row at most; a GEM handle another surface holds is not closed;
+an outdated picture is dropped before its copy; a picture whose surface is gone is dropped instead of being written into
+another surface (every codec); imports are recognised as dma-bufs by `fstatfs`; RGA copies into plain surfaces keep
+their in-fence. Same board, page and recorder, MPP `+pd36` (not published yet), 3840x2160@120, a fresh Chrome per run:
+
+| Build | Runs | Stale flashes | Dropped | Eagle | Busy pictures fenced through a sync file / unfenced |
+|---|---|---|---|---|---|
+| first round's fixes (c8253d6) | F1-F3 | 1, 1, 0 | 0.9-1.0 % | 0 | 100-108 / 0 |
+| second round's (88f77f6) | G1-G3 | 1, 1, 1 | 0.8-1.0 % | 0 | 103-110 / 0 |
+| release code (f01da00; later commits change comments only) | H1-H3 | 0, 0, 0 | 0.8-1.0 % | 0 | 93-98 / 0 |
+
+In every run: 0 failed, late, broken or cut short, 0 sync-file errors, 0 copies over 100 ms, the vgem fd re-opened once,
+no new AV1 task timeouts. Before the G and H series the same build decoded H.264 8-bit, HEVC Main 10 and VP9 profile 2
+test clips and six 4K AV1 clips (8- and 10-bit, 1 to 64 tiles) through FFmpeg frame-identical to 4.5.0 (framemd5,
+120-241 frames each), and mpv played 10-bit HEVC through the RGA lane (480 RGA copies, no errors; drops not measured).

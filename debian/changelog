@@ -36,8 +36,20 @@ rockchip-vaapi (5.0.0-1) resolute; urgency=medium
     only. The exception is an AV1 copy into a buffer the client holds while
     the fence is on: it waits for the buffer's GPU readers before the copy
     (bounded) and takes no in-fence, which could be one of the driver's own.
+  * All codecs: a decoded picture whose surface the client destroyed while
+    it was in flight is dropped; up to 4.5.0 it was written into whichever
+    surface headed the decode queue. Imported buffers are recognised as
+    dma-bufs by fstatfs, without touching their fences.
   * Clients that wait on their pictures (Firefox, mpv, FFmpeg) and H.264,
-    HEVC, VP8 and VP9 take the 4.5.0 path apart from the RGA in-fence above.
+    HEVC, VP8 and VP9 take the 4.5.0 path apart from the RGA in-fence and
+    the routing fix above.
+  * The release code is the measured rc2 plus three rounds of review fixes
+    (vgem fd rotation and handle lifetimes, the watchdog's locking and scope,
+    one fence decision per decoder, import retries, outdated and orphaned
+    pictures, the import check). Re-run on the same board with an MPP build
+    not published yet (+pd36): 0, 0 and 0 flashes in three runs, 0.8-1.0 %
+    dropped, every busy picture fenced; FFmpeg decodes of H.264, HEVC Main
+    10, VP9 profile 2 and AV1 clips frame-identical to 4.5.0.
   * Vendor string: Rockchip MPP VA-API Driver 5.0.0 Number Nine "Imagine 128"
     (defcom5). Named after Number Nine's Imagine 128 of 1994, generally called
     the first 128-bit graphics card.

@@ -490,10 +490,19 @@ re-opened after `FENCE_ROTATE` fences at a moment with none pending, because vge
 slot while the fd lives (the rotation runs `fence_ctx_close` under a `trylock` of `out_lock`: the surfaces' handles on
 the old fd are forgotten under their locks before it closes, so no `GEM_CLOSE` can hit a reused number). Fences only
 for AV1, only while the output thread runs (`RKVA_SYNC_POLL=1` = none); the fence-mode copy rules follow the same
-condition, and other codecs keep 4.5.0's copy path. A vgem import that fails with `ENOMEM` is retried up to
-`FENCE_IMPORT_TRIES` times per surface. `RKVA_FENCE` unset, `auto`, `vgem`, `1`, `on`, `yes` = on, `off`, `0`, `no` =
+condition, and other codecs keep 4.5.0's copy path. A vgem import that fails with `ENOMEM` or `EINTR` is retried, up
+to `FENCE_IMPORT_TRIES` failures in a row per surface. `RKVA_FENCE` unset, `auto`, `vgem`, `1`, `on`, `yes` = on, `off`, `0`, `no` =
 off, anything else logged and off; the node is found by driver name. `surface_import` tells a dma-buf by `fstatfs`
-(`DMA_BUF_MAGIC`), so a re-import never waits on the buffer's fences. Evidence: `evidence/2026-12-03-write-fence/`.
+(`DMA_BUF_MAGIC`), so a re-import never waits on the buffer's fences.
+
+Known edge cases left for a later release (from the 5.0.0 review rounds; none is reachable from Chrome, which serialises
+its VA calls and imports each buffer once per pool): a concurrent import and destroy of two surfaces on one dma-buf can
+leave a stale shared handle (a small leaf lock around import and close would order them); an unfenced copy whose surface
+is re-targeted during its bounded wait releases the decoder's fences instead of dropping the outdated picture;
+`fence_on` is set just after the output thread starts (harmless: no fence exists before CreateContext returns); a failed
+vgem re-open is retried every picture without a log line; a recycled surface slot restarts its generation at 0, so a
+dead surface's picture still in flight could match it; the RGA in-fence could be waited on in userspace (a bounded poll,
+then no in-fence), which would also settle who closes it. Evidence: `evidence/2026-12-03-write-fence/`.
 
 ## Firefox process model
 
