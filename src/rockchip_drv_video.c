@@ -1054,10 +1054,14 @@ static int fence_ctx_fd(RKContext *c, RKDriver *d, VAContextID cid) {
        of that fd while it closes.  trylock: never make the decoder wait for a copy; the next picture tries again. */
     if (c->vg_fd1 && c->vg_attached >= FENCE_ROTATE && !fence_ctx_pending(d, cid) &&
         pthread_mutex_trylock(&c->out_lock) == 0) {
-        unsigned n = c->vg_attached;
-        fence_ctx_close(c, d);
+        int nfd = open(vgem_path, O_RDWR | O_CLOEXEC);   /* the new fd first: if it fails, keep the old one */
+        if (nfd >= 0) {
+            unsigned n = c->vg_attached;
+            fence_ctx_close(c, d);
+            c->vg_fd1 = nfd + 1; c->vg_epoch = __atomic_add_fetch(&vg_epoch_next, 1, __ATOMIC_RELAXED); c->vg_attached = 0;
+            LOG("fence: context 0x%x: vgem fd re-opened after %u fences", cid, n);
+        }
         pthread_mutex_unlock(&c->out_lock);
-        LOG("fence: context 0x%x: vgem fd re-opened after %u fences", cid, n);
     }
     if (!c->vg_fd1) {
         if (c->vg_open_failed) return -1;
