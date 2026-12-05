@@ -464,7 +464,7 @@ strips `apply_grain` from the written header (experiment switch; no visible effe
 
 ---
 
-### The write fence (4.6.0)
+### The write fence (5.0.0)
 
 The AV1 pacing above bounds how far the decoder runs ahead, but on the import path (KI-23) Chromium samples its own
 buffer whenever it composites, and the output thread's copy into that buffer runs after `vaEndPicture` returned; in a

@@ -4,7 +4,7 @@ Hardware-verified on Orange Pi 5B (RK3588S) unless noted. Reports from other
 RK3588/RK3588S boards are welcome — decode silicon is identical across the two,
 so behaviour should match.
 
-Current as of **v4.6.0** (2026-12-05).
+Current as of **v5.0.0** (2026-12-05).
 
 ---
 
@@ -414,10 +414,10 @@ content, and low-delay playback (WebRTC, WebCodecs) may show stale frames. 3.0.0
 **Workaround:** Plaid Pi's MPP (`+pd32` or later) on RK3588 — published for Ubuntu 24.04 and 26.04 at
 https://github.com/defcom5-rockchip/mpp/releases/tag/pd35.
 
-## KI-16: AV1 in Chrome/Chromium — a band of an old frame mid-stream when the browser runs out of decoded pictures — FIXED in v4.6.0
+## KI-16: AV1 in Chrome/Chromium — a band of an old frame mid-stream when the browser runs out of decoded pictures — FIXED in v5.0.0
 
-**Status:** fixed in v4.6.0 (a dma-buf write fence, below) · start-up flicker fixed in 3.5.0 · the mid-stream case
-measured on 4.5.0's import path 2026-12-02 and its fix measured 2026-12-03 to 12-05 (4.6.0: 267 flashes per six-minute
+**Status:** fixed in v5.0.0 (a dma-buf write fence, below) · start-up flicker fixed in 3.5.0 · the mid-stream case
+measured on 4.5.0's import path 2026-12-02 and its fix measured 2026-12-03 to 12-05 (5.0.0: 267 flashes per six-minute
 run of hard scenes without the fence, 0–1 with it in seven runs, no frames lost, no freeze, no flicker seen by eye;
 the two earlier builds left 43 and 21–40; details in `evidence/2026-12-03-write-fence/`)
 
@@ -461,7 +461,7 @@ written it shows the surface's previous content (or green on a surface's first u
   default stays. The fix must keep the decoder running ahead and still stop the browser compositing an unfinished
   copy: a write fence on the imported buffer that the compositor waits for (Mesa Panthor, KWin and the display
   controller honour dma-buf fences), or a copy fast enough to land first.
-- **Fix (v4.6.0): a dma-buf write fence on the client's buffer.** Before an AV1 picture goes to MPP, the driver attaches
+- **Fix (v5.0.0): a dma-buf write fence on the client's buffer.** Before an AV1 picture goes to MPP, the driver attaches
   a `vgem` fence (the kernel's virtual GEM driver; the buffer is PRIME-imported into its node, then
   `DRM_IOCTL_VGEM_FENCE_ATTACH` as a WRITE fence) to the buffer the picture will land in — an imported surface, or a
   placeholder the browser exported before decoding — and the output thread signals it once the copy is in the buffer.
@@ -494,7 +494,7 @@ written it shows the surface's previous content (or green on a surface's first u
   with the fence, 3.0 % without; no stall over 0.5 s in 49 minutes of video; 0 failed, 0 late, 0 expired; kernel
   memory flat. What it leaves is the busy pictures: 0.6–0.8 % of pictures find GPU jobs still reading the buffer at
   attach and are copied unfenced, and about 1 in 5 of them flashes (183 of the 202 flashes in the six runs had such a
-  copy in the window). 4.6.0 (the code of 4.6.0-rc2) fences those as well, through the sync-file path above. Its runs
+  copy in the window). 5.0.0 (test build 4.6.0-rc2) fences those as well, through the sync-file path above. Its runs
   (2026-12-05, the same stretch, page and recorder, a fresh Chrome per run): stale-band flashes 267 with the fence off;
   0, 0, 0, 1, 1, 0 and 0 in seven runs with it on (the last starting in AV1); all 1,152 busy pictures fenced through a
   sync file, none unfenced (Chrome's GPU reads carry READ fences, as the path needs); the copy's wait for those readers
@@ -502,7 +502,7 @@ written it shows the surface's previous content (or green on a surface's first u
   without; no stall over 0.5 s; kernel memory flat. The two flashes left had only fenced copies near them and were
   small: each repeated the picture just before the previous one and differed little from it, while the fence-off
   flashes show pictures up to 14 screen updates old and differ far more. Most likely a repeated frame that the
-  recorder's test catches, not an unfinished copy. By eye (2026-12-05, the same stretch on 4.6.0 at 3840×2160@120,
+  recorder's test catches, not an unfinished copy. By eye (2026-12-05, the same stretch on 5.0.0 at 3840×2160@120,
   sound on, MPP `+pd36`, no recorder): no flicker in either scene ("no flicker with fix on", said during the eagle;
   "the snow looked clean too"). That viewing dropped 1.0 % of its frames (none in the eagle), with no stall, and all
   88 busy pictures were fenced through a sync file.
@@ -740,7 +740,7 @@ hides AV1 from it, which should keep YouTube on VP9 so that no switch happens (n
 
 ---
 
-## KI-24: YouTube in Chrome plays 2160p60 as VP9, not AV1, after a playback that dropped many frames (v4.6.0)
+## KI-24: YouTube in Chrome plays 2160p60 as VP9, not AV1, after a playback that dropped many frames (v5.0.0)
 
 **Status:** external (YouTube's player keeps a 30-day cap in the site's local storage) · fix below, no sign-out
 

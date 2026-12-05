@@ -1,7 +1,8 @@
 # Number Nine logo
 
 The mark is a 9 whose tail is a red chili pepper. The 9 is for Number Nine, and the pepper for Number Nine's "Pepper"
-co-processor graphics boards (from 1986), which the releases are named after. The bowl is woven in the Plaid tartan.
+co-processor graphics boards (from 1986), after which releases 3.5.0 to 4.5.0 are named. The bowl is woven in the
+Plaid tartan.
 
 ## Files
 | File | Use |
@@ -46,6 +47,6 @@ modified versions or use for another project, needs permission: ask in an issue 
 https://github.com/defcom5-rockchip/rockchip-vaapi/issues. The logo is not covered by the LGPL-2.1-or-later licence,
 which covers the rest of the repository.
 
-The name is a tribute to Number Nine Computer Corporation / Number Nine Visual Technology (1982–2000), whose Pepper
+The name is a tribute to Number Nine Computer Corporation / Number Nine Visual Technology (1982–2000), whose graphics
 boards the releases are named after. This project is not affiliated with or endorsed by that company or the successors
 to its assets, nor by Rockchip; Rockchip is a trademark of its owner.

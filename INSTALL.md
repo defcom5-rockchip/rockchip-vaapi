@@ -35,10 +35,10 @@ grep CmaTotal /proc/meminfo                     # → CmaTotal: 524288 kB
 ## Option A: Install from Debian package (recommended)
 
 ```bash
-sudo apt install ./rockchip-vaapi_4.5.0-1_arm64.deb
+sudo apt install ./rockchip-vaapi_5.0.0-1_arm64.deb
 ```
 
-**Upgrading from 3.x or 4.0.0:** the same command. If an image holds the package (`apt-mark showhold` lists it), add
+**Upgrading from 3.x, 4.0.0 or 4.5.0:** the same command. If an image holds the package (`apt-mark showhold` lists it), add
 `--allow-change-held-packages`. Your environment answer (below) carries over; `sudo dpkg-reconfigure rockchip-vaapi`
 changes it.
 
@@ -111,7 +111,7 @@ sudo install -m 755 rockchip_drv_video.so /your/path/rockchip_drv_video.so
 tar --exclude='rockchip-vaapi/debian' \
     --exclude='rockchip-vaapi/*.so' \
     --exclude='rockchip-vaapi/src/*.o' \
-    -czf rockchip-vaapi_4.5.0.orig.tar.gz rockchip-vaapi/
+    -czf rockchip-vaapi_5.0.0.orig.tar.gz rockchip-vaapi/
 
 # Build binary package
 cd rockchip-vaapi

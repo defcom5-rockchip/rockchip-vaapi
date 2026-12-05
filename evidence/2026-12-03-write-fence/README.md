@@ -3,7 +3,8 @@
 Board: Orange Pi 5 Plus, Plaid Pi Plus 7.5 (kernel 6.1.191-vendor-rk35xx, Mesa Panthor, MPP +pd35), HDMI output at
 3840x2160@120, Chrome 158 in kiosk mode with the GPU sandbox on. Driver: the `v8-vgem-fence` branch (first build,
 commit 3bd6e56; the release build adds the fixes listed at the end). `vgem.ko` built from the image's kernel source and
-loaded before Chrome started (render node found by driver name).
+loaded before Chrome started (render node found by driver name). The test builds carried the working number 4.6.0
+(4.6.0-rc1, 4.6.0-rc2); the release is 5.0.0, the code of 4.6.0-rc2.
 
 Content: YouTube's own 4K60 AV1 stream (itag 401, 8-bit, level 5.1, 4x1 tiles, no film grain) fed through a Media Source
 page that reproduces YouTube's VP9-to-AV1 switch and carries the stream's Opus audio, so the browser's clock keeps real
@@ -74,7 +75,7 @@ default; N1 starts in AV1 (`nolead=1`, no VP9 lead-in). "Near" = a copy ending 6
 - Not tested: film grain streams, Chromium, other streams than itag 401, 1080p, two videos at once, a Chrome process
   older than one run, a boot without vgem. Nobody watched the screen; the counts come from the recorder.
 
-## Third build (commit 90900c1, 4.6.0-rc2, the code of 4.6.0), 2026-12-05 01:24-02:43
+## Third build (commit 90900c1, 4.6.0-rc2, the code of 5.0.0), 2026-12-05 01:24-02:43
 
 vgem refuses a WRITE fence while GPU jobs still read the buffer (the busy pictures above). This build then fences the
 buffer through the dma-buf sync-file interface: snapshot the readers (EXPORT_SYNC_FILE), attach the vgem fence as a

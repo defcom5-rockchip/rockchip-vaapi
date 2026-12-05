@@ -44,7 +44,7 @@ Key features:
   private buffer (v4.5.0 "Pepper Pro", KI-23)
 - A dma-buf write fence on every buffer Chrome and Chromium import, signalled when the decoded picture has landed in it,
   so the GPU, the compositor and the display controller wait for the copy instead of showing a band of the previous
-  picture in demanding AV1 scenes (v4.6.0 "Pepper Pro Final", KI-16; needs the kernel's `vgem` module)
+  picture in demanding AV1 scenes (v5.0.0 "Imagine 128", KI-16; needs the kernel's `vgem` module)
 - Compatible with Firefox 128+ (VA-API PDM path, RDD process)
 - Implements the full VA-API 1.20 vtable (`__vaDriverInit_1_20`)
 
@@ -111,11 +111,13 @@ Film grain is applied by the hardware when MPP has the one-line fix from rockchi
 the grain off for a decode (the player can then apply its own).
 `RKVA_AV1_WRITER_DEBUG=1` prints the bit writer's warnings (`2` adds its debug trace), `RKVA_DUMP_AV1=file` saves the stream sent to MPP.
 AV1 needs MPP's `av1d` and the RK3588's AV1 decoder (RK356x has none); film grain depends on MPP (#974).
-Releases are named after Number Nine's Pepper boards, co-processor graphics cards of the late 1980s — this driver's
-whole job is handing video work to a co-processor. 3.0.0 was "Plaid Number Nine"; 3.5.0 was "Pepper SGT", after the
-board of that name (1987: a TMS34010 beside an Intel 82786, 1–4 MB, ISA); 4.0.0 and 4.5.0 are "Pepper Pro", after the series that
-followed it (Pepper Pro 1024, 1280 and 1600, 1988–1990, TMS34010; the 1024 shipped with 1.5–2 MB in ISA and MCA versions). The name is a tribute; this
-project is not affiliated with or endorsed by Number Nine or the successors to its assets.
+Releases are named after Number Nine's graphics cards, first its Pepper boards, co-processor graphics cards of the late
+1980s — this driver's whole job is handing video work to a co-processor. 3.0.0 was "Plaid Number Nine"; 3.5.0 was
+"Pepper SGT", after the board of that name (1987: a TMS34010 beside an Intel 82786, 1–4 MB, ISA); 4.0.0 and 4.5.0 were
+"Pepper Pro", after the series that followed it (Pepper Pro 1024, 1280 and 1600, 1988–1990, TMS34010; the 1024 shipped
+with 1.5–2 MB in ISA and MCA versions). 5.0.0 is "Imagine 128", after Number Nine's card of 1994, generally called the
+first 128-bit graphics card. The name is a tribute; this project is not affiliated with or endorsed by Number Nine or
+the successors to its assets.
 
 ## Dependencies
 
@@ -312,7 +314,7 @@ its first 25 shown pictures before vaEndPicture returns (`RKVA_PACE_START=n`, `R
 which removed the green/old-frame flicker 3.0.0 showed there (none seen in 10 measured first plays, with Plaid Pi's MPP); with Plaid Pi's MPP
 every later shown picture is decoded at once too, so the last frame of a stream is right (KI-15). The remaining case,
 Chromium compositing a buffer whose copy is still running in a demanding scene (a band of the previous picture, KI-16),
-is closed in 4.6.0 by a dma-buf write fence: before an AV1 picture goes to MPP the driver attaches a `vgem` fence to the
+is closed in 5.0.0 by a dma-buf write fence: before an AV1 picture goes to MPP the driver attaches a `vgem` fence to the
 buffer the picture will land in and signals it when the copy is done, so the GPU, the compositor and the display
 controller wait for the picture on their side (`RKVA_FENCE`, on wherever a `vgem` render node exists; `off` restores
 4.5.0). Only buffers the client holds are fenced; clients that wait on their pictures (Firefox, mpv, FFmpeg) see no

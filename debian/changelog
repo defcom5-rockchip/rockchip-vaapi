@@ -1,6 +1,6 @@
-rockchip-vaapi (4.6.0-1) resolute; urgency=medium
+rockchip-vaapi (5.0.0-1) resolute; urgency=medium
 
-  * Release 4.6.0 Number Nine "Pepper Pro Final": AV1 in Chrome and Chromium
+  * Release 5.0.0 Number Nine "Imagine 128": AV1 in Chrome and Chromium
     no longer flashes a band of an older picture in demanding scenes (KI-16).
     The browser composites each decoded picture from its own buffer without
     waiting for it; the driver copies the picture into that buffer after
@@ -30,8 +30,11 @@ rockchip-vaapi (4.6.0-1) resolute; urgency=medium
     was still sampling.
   * Nothing changes for clients that wait on their pictures (Firefox, mpv,
     FFmpeg) or for H.264, HEVC, VP8 and VP9.
+  * Vendor string: Rockchip MPP VA-API Driver 5.0.0 Number Nine "Imagine 128"
+    (defcom5). Named after Number Nine's Imagine 128 of 1994, generally called
+    the first 128-bit graphics card.
 
- -- defcom5-rockchip <286489597+defcom5-rockchip@users.noreply.github.com>  Sat, 05 Dec 2026 11:01:55 +0000
+ -- defcom5-rockchip <286489597+defcom5-rockchip@users.noreply.github.com>  Sat, 05 Dec 2026 17:14:56 +0000
 
 rockchip-vaapi (4.5.0-1) resolute; urgency=medium
 
