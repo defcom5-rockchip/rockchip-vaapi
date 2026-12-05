@@ -132,7 +132,6 @@ Runtime:
 
 Build:
 - `libva-dev`
-- `libdrm-dev` (the `vgem` and dma-buf ioctl definitions, since 5.0.0)
 - `librockchip-mpp-dev`
 - `librga-dev` — required by default: `make` stops if librga is missing. `make RGA=no`
   builds without it, and 10-bit is then converted on the CPU.

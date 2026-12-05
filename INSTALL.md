@@ -91,7 +91,7 @@ To uninstall: `sudo apt remove rockchip-vaapi`, and `sudo rm /etc/modules-load.d
 ### 1. Install build dependencies
 
 ```bash
-sudo apt install gcc pkg-config libva-dev libdrm-dev librockchip-mpp-dev librga-dev
+sudo apt install gcc pkg-config libva-dev librockchip-mpp-dev librga-dev
 ```
 
 ### 2. Build
