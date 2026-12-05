@@ -977,13 +977,15 @@ struct rk_vgem_fence_signal { __u32 fence; __u32 flags; };
 #define RK_VGEM_FENCE_WRITE 0x1
 #define RK_IOCTL_VGEM_FENCE_ATTACH DRM_IOWR(DRM_COMMAND_BASE + 0x1, struct rk_vgem_fence_attach)
 #define RK_IOCTL_VGEM_FENCE_SIGNAL DRM_IOW (DRM_COMMAND_BASE + 0x2, struct rk_vgem_fence_signal)
-static int fence_mode(void) {                   /* 1 = use vgem where its node exists (RKVA_FENCE=vgem or auto), 0 = off */
+static int fence_mode(void) {                   /* 1 = use vgem where its node exists (RKVA_FENCE unset, auto, vgem, 1, on, yes), 0 = off */
     static int v = -1;
     if (v < 0) {
         const char *e = getenv("RKVA_FENCE");
-        v = !e || !*e ? FENCE_DEFAULT : (!strcmp(e, "vgem") || !strcmp(e, "auto")) ? 1 : 0;   /* anything else ("off", "0") = off */
-        if (e && *e && !v && strcmp(e, "off") && strcmp(e, "0"))
-            LOG("fence: RKVA_FENCE=%s is not auto, vgem or off: fences off", e);
+        bool on  = e && (!strcmp(e, "auto") || !strcmp(e, "vgem") || !strcmp(e, "1") || !strcmp(e, "on") || !strcmp(e, "yes"));
+        bool off = e && (!strcmp(e, "off") || !strcmp(e, "0") || !strcmp(e, "no"));
+        v = !e || !*e ? FENCE_DEFAULT : on ? 1 : 0;
+        if (e && *e && !on && !off)
+            LOG("fence: RKVA_FENCE=%s is not one of auto, vgem, 1, on, yes, off, 0, no: fences off", e);
     }
     return v;
 }
