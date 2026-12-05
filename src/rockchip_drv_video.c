@@ -1122,11 +1122,11 @@ static void fence_attach(RKContext *c, RKDriver *d, VAContextID cid, VASurfaceID
     if (s->vg_bad) { pthread_mutex_unlock(&s->lock); return; }
     fence_signal_locked(s, "replaced before its picture was submitted");   /* should not happen: the gen bump released it */
     if (s->vg_handle && (s->vg_epoch != c->vg_epoch || s->vg_prime_fd != s->prime_fd)) {
-        if (s->vg_epoch == c->vg_epoch) {        /* same fd, another buffer behind the surface (surface_grow) */
-            struct drm_gem_close gc = { .handle = s->vg_handle };
-            ioctl(vfd, DRM_IOCTL_GEM_CLOSE, &gc);
-        }
-        s->vg_handle = 0;                        /* another epoch: the handle died with that fd */
+        /* another buffer behind the surface (surface_grow), or a handle on another decoder's fd: close it where it
+           lives.  That fd is open: every close of a vgem fd forgets its handles first (fence_ctx_close). */
+        struct drm_gem_close gc = { .handle = s->vg_handle };
+        ioctl(s->vg_hfd1 - 1, DRM_IOCTL_GEM_CLOSE, &gc);
+        s->vg_handle = 0;
     }
     if (!s->vg_handle) {
         struct drm_prime_handle ph = { .fd = s->prime_fd };
