@@ -2361,7 +2361,13 @@ static void *out_thread_main(void *arg) {
         } else if (r != MPP_OK && r != MPP_ERR_TIMEOUT) {
             usleep(1000);                                     /* unexpected error: do not spin */
         }
-        if (fence_live()) fence_sweep(c, d, ctx_id_of(d, c));   /* write-fence watchdog */
+        if (fence_live()) {                                   /* write-fence watchdog, under out_lock like every
+                                                                 routing: DestroySurfaces frees a surface's fence
+                                                                 and lock while it holds out_lock */
+            pthread_mutex_lock(&c->out_lock);
+            fence_sweep(c, d, ctx_id_of(d, c));
+            pthread_mutex_unlock(&c->out_lock);
+        }
     }
     return NULL;
 }
