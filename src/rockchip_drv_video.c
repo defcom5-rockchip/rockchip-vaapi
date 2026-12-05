@@ -2219,8 +2219,8 @@ static void assign_mpp_frame(MppFrame frame, RKContext *c, RKDriver *d)
     RKSurface  *s       = sid ? surface_by_id(d, sid) : NULL;
 
     if (!s && ((uint64_t)raw_pts >> 32)) {
-        /* a tagged AV1 picture whose surface is gone (destroyed in flight): the FIFO below would write it into
-           whatever surface heads the queue, and wait there on that surface's own fence */
+        /* a tagged picture (every codec tags since 3.5.0) whose surface is gone (destroyed in flight): the FIFO below
+           would write it into whatever surface heads the queue (and, for AV1, wait there on that surface's fence) */
         if (c->dq_head != c->dq_tail && c->decode_queue[c->dq_head] == sid)
             c->dq_head = (c->dq_head + 1) & 63;
         LOG("assign_mpp_frame: PTS=0x%llx: its surface is gone, dropped", (unsigned long long)raw_pts);
@@ -2247,7 +2247,7 @@ static void assign_mpp_frame(MppFrame frame, RKContext *c, RKDriver *d)
         mpp_frame_deinit(&frame);
         return;
     }
-    /* AV1 packets carry the surface generation in the PTS high word (0 = untagged, other codecs).  Checked here
+    /* Packets carry the surface generation in the PTS high word (rk_surface_pts, every codec; 0 = untagged).  Checked here
        without the lock to drop early, and again under s->lock before the frame is installed: BeginPicture can
        re-target the surface (gen++) during the copy below, and the old picture must not complete the new one. */
     uint32_t pgen   = (uint32_t)((uint64_t)raw_pts >> 32);
