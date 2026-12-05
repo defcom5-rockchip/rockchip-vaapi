@@ -967,6 +967,8 @@ static int fence_mode(void) {                   /* 1 = use vgem where its node e
     if (v < 0) {
         const char *e = getenv("RKVA_FENCE");
         v = !e || !*e ? FENCE_DEFAULT : (!strcmp(e, "vgem") || !strcmp(e, "auto")) ? 1 : 0;   /* anything else ("off", "0") = off */
+        if (e && *e && !v && strcmp(e, "off") && strcmp(e, "0"))
+            LOG("fence: RKVA_FENCE=%s is not auto, vgem or off: fences off", e);
     }
     return v;
 }
@@ -1123,12 +1125,16 @@ static void fence_attach(RKContext *c, RKDriver *d, VAContextID cid, VASurfaceID
     if (!s->vg_handle) {
         struct drm_prime_handle ph = { .fd = s->prime_fd };
         if (ioctl(vfd, DRM_IOCTL_PRIME_FD_TO_HANDLE, &ph) != 0) {
-            s->vg_bad = true;
-            LOG("fence: surface=0x%x: vgem cannot import the client's buffer (fd %d): %s -- no fences on this surface",
-                (unsigned)sid, s->prime_fd, strerror(errno));
+            int e = errno;
+            bool passing = e == EMFILE || e == ENFILE || e == ENOMEM || e == EINTR || e == EAGAIN;
+            if (!passing) s->vg_bad = true;      /* out of fds or memory may pass: try again with the next picture */
+            LOG("fence: surface=0x%x: vgem cannot import the client's buffer (fd %d): %s -- %s", (unsigned)sid,
+                s->prime_fd, strerror(e), passing ? "this picture unfenced" : "no fences on this surface");
             pthread_mutex_unlock(&s->lock);
             return;
         }
+        /* vgem gives one handle per (fd, buffer): two live surfaces of one decoder on the same dma-buf would share it,
+           and the first GEM_CLOSE would take it from the other.  Chromium imports each buffer once per pool. */
         s->vg_handle = ph.handle; s->vg_hfd1 = vfd + 1; s->vg_epoch = c->vg_epoch; s->vg_prime_fd = s->prime_fd;
     }
     struct rk_vgem_fence_attach at = { .handle = s->vg_handle, .flags = RK_VGEM_FENCE_WRITE };
@@ -3066,6 +3072,7 @@ static void *av1_submit_thread(void *arg) {
             LOG("av1_put: decode_put_packet failed: %d", ret);
             pthread_mutex_lock(&c->out_lock);
             av1_mark_decoded_gen(d, k->sid, (uint32_t)((uint64_t)k->pts >> 32));
+            fence_signal_gen(d, k->sid, (uint32_t)((uint64_t)k->pts >> 32), "its packet was refused");
             pthread_mutex_unlock(&c->out_lock);
         }
         pthread_mutex_lock(&c->sub_lock);
