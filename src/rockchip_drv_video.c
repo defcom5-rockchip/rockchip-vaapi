@@ -2314,8 +2314,10 @@ static void assign_mpp_frame(MppFrame frame, RKContext *c, RKDriver *d)
                 LOG("assign_mpp_frame: surface=0x%x still busy %d ms after releasing our fences: writing anyway", (unsigned)sid, FENCE_READER_MS2);
         }
     } else import_cpu_access(sync_fd, true);
-    /* no RGA in-fence while fenced, nor in fence mode at all (the wait above did it): it could be one of our own */
-    int copied = rk_copy_into_surface(frame, s, sid, dbuf, dhs, dvs, fenced || live, &copy_w, &copy_h);
+    /* no RGA in-fence while fenced, nor for a buffer the client holds in fence mode (the wait above did it): it could
+       be one of our own.  A plain surface (Firefox, mpv) carries no fence of ours and keeps the in-fence. */
+    bool no_infence = fenced || (live && (s->imported || s->pre_exported));
+    int copied = rk_copy_into_surface(frame, s, sid, dbuf, dhs, dvs, no_infence, &copy_w, &copy_h);
     import_cpu_access(sync_fd, false);
     if (dbuf) mpp_buffer_put(dbuf);
     long long t_copy1 = rk_now_us();
