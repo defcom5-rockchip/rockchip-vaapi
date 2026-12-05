@@ -2295,6 +2295,16 @@ static void assign_mpp_frame(MppFrame frame, RKContext *c, RKDriver *d)
     bool fenced = fid && tagged && s->vg_gen == pgen, busy = s->vg_busy;
     int snap = -1;                               /* fenced through a sync file: the readers to wait for (this thread closes it) */
     if (fenced && s->vg_snap1) { snap = s->vg_snap1 - 1; s->vg_snap1 = 0; }
+    if (tagged && pgen != s->gen) {              /* re-targeted since the check above: the new picture's fence may
+                                                    already be on the buffer, and this copy would wait on it */
+        pthread_mutex_unlock(&s->lock);
+        if (snap >= 0) close(snap);
+        if (dbuf) mpp_buffer_put(dbuf);
+        LOG("assign_mpp_frame: surface=0x%x output for an earlier picture (gen %u, surface now %u) dropped",
+            (unsigned)sid, pgen, s->gen);
+        mpp_frame_deinit(&frame);
+        return;
+    }
     pthread_mutex_unlock(&s->lock);
     /* an imported surface: the copy writes the client's dma-buf, which wants its CPU access announced (MPP's fd of
        the buffer is valid while we hold dbuf) */
@@ -2340,7 +2350,7 @@ static void assign_mpp_frame(MppFrame frame, RKContext *c, RKDriver *d)
     mpp_frame_deinit(&frame);
     if (fenced) {                                /* the picture is in the buffer (or never will be): the GPU may read it */
         pthread_mutex_lock(&s->lock);
-        if (s->vg_fence == fid) fence_signal_locked(s, NULL);   /* and not a newer picture's fence (re-targeted meanwhile) */
+        if (s->vg_fence == fid && s->vg_gen == pgen) fence_signal_locked(s, NULL);   /* and not a newer picture's fence */
         pthread_mutex_unlock(&s->lock);
     }
 
