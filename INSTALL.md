@@ -35,14 +35,14 @@ grep CmaTotal /proc/meminfo                     # → CmaTotal: 524288 kB
 ### The `vgem` kernel module — for AV1 in Chrome and Chromium
 
 From 5.0.0 the driver puts a write fence on the buffers Chrome and Chromium decode AV1 into, so the browser waits for
-each picture instead of showing a band of the previous one in demanding scenes (KNOWN-ISSUES KI-16). The fence comes
+each picture instead of showing a band of the previous one in demanding scenes (KNOWN-ISSUES KI-16; measured in
+Chrome, Chromium takes the same path but was not run). The fence comes
 from the kernel's `vgem` module, which has to be loaded before the browser starts (Chromium's GPU sandbox lists the
 render nodes when it starts):
 
 ```bash
-sudo modprobe vgem                                   # load it now, then restart the browser
-echo vgem | sudo tee /etc/modules-load.d/vgem.conf   # load it at every boot
-lsmod | grep -w vgem                                 # check
+sudo modprobe vgem && echo vgem | sudo tee /etc/modules-load.d/vgem.conf   # load it now and at every boot
+lsmod | grep -w vgem                                                     # check; then restart the browser
 ```
 
 If `modprobe` answers "Module vgem not found", the kernel was built without `CONFIG_DRM_VGEM` (Armbian's 6.1 vendor
@@ -84,14 +84,14 @@ The package sets `LIBVA_DRIVER_NAME`, `LIBVA_DRIVERS_PATH`, `MOZ_DISABLE_RDD_SAN
 `MOZ_X11_EGL=1` system-wide by default (`/etc/environment.d/60-rockchip-vaapi.conf`, `/etc/profile.d/rockchip-vaapi.sh`).
 `MOZ_DISABLE_RDD_SANDBOX=1` turns off the sandbox of Firefox's media process for every user. To opt out:
 `sudo dpkg-reconfigure rockchip-vaapi` and answer No.
-To uninstall: `sudo apt remove rockchip-vaapi`.
+To uninstall: `sudo apt remove rockchip-vaapi`, and `sudo rm /etc/modules-load.d/vgem.conf` if you added it for 5.0.0.
 
 ## Option B: Build and install from source
 
 ### 1. Install build dependencies
 
 ```bash
-sudo apt install gcc pkg-config libva-dev librockchip-mpp-dev librga-dev
+sudo apt install gcc pkg-config libva-dev libdrm-dev librockchip-mpp-dev librga-dev
 ```
 
 ### 2. Build
@@ -103,7 +103,7 @@ make
 
 On a release without a `librga-dev` package (Ubuntu 26.04 "resolute" at the time of writing): unpack the headers from the
 librga source, write a `librga.pc` whose `Cflags` points at them and whose `Libs` is `-l:librga.so.2` (or pass
-`RGA_CFLAGS=… RGA_LIBS=-l:librga.so.2` to make), and build the package with `dpkg-buildpackage -d`; the 4.0.0 and 4.5.0 .debs were
+`RGA_CFLAGS=… RGA_LIBS=-l:librga.so.2` to make), and build the package with `dpkg-buildpackage -d`; the 4.0.0, 4.5.0 and 5.0.0 .debs were
 built that way, with the same linkage a `librga-dev` build gives.
 
 Expected output: `rockchip_drv_video.so` in the project root. Without `librga-dev` the
