@@ -4,6 +4,7 @@ Priority: optional
 Maintainer: defcom5-rockchip <286489597+defcom5-rockchip@users.noreply.github.com>
 Build-Depends: debhelper-compat (= 13),
                libva-dev (>= 2.20.0),
+               libdrm-dev,
                librockchip-mpp-dev,
                librga-dev,
                pkg-config,
