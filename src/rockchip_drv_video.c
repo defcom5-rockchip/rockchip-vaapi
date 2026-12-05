@@ -64,7 +64,7 @@ struct dma_buf_import_sync_file { __u32 flags; __s32 fd; };
  * on 6.1 (dma-buf.c, dma_resv_usage_rw) that returns every fence on the
  * buffer, the GPU's read fences included; SYNC_READ returned only the write
  * fences, so until 4.5.0 the RGA could overwrite a buffer the GPU was still
- * sampling (handoff 2026-12-03, part 1 item 4b).
+ * sampling.
  * `no_infence`: fence mode (RKVA_FENCE, see "write fence" below).  Then no
  * in-fence at all: the export could hand the RGA one of our own write fences
  * to wait on (ours, or one a GPU reader of this buffer is queued behind),
@@ -421,7 +421,7 @@ typedef struct {
     int          imp_rows;       /* picture rows the client's buffer can take (its chroma plane may be shorter than vstride / 2) */
     size_t       imp_size;       /* usable bytes of the client's buffer */
     /* Write fence on a surface whose buffer the client holds (imported, or a placeholder exported before decoding;
-       RKVA_FENCE=vgem, see "write fence" below).  Under `lock`. */
+       RKVA_FENCE, see "write fence" below).  Under `lock`. */
     uint32_t     vg_handle;      /* the buffer as a GEM handle on fd vg_hfd1 - 1 (0 = none) */
     int          vg_hfd1;        /* fd + 1 the handle lives on */
     unsigned     vg_epoch;       /* that fd's epoch (RKContext.vg_epoch); another epoch = the handle died with its fd */
@@ -910,19 +910,19 @@ static void import_cpu_access(int fd, bool begin) {
     if (fd >= 0) ioctl(fd, DMA_BUF_IOCTL_SYNC, &s);
 }
 
-/* ── write fence on the client's buffer (RKVA_FENCE=vgem) ───────────
- * The race this closes (KI-16 / VID-10, handoffs 2026-12-02/03): the output thread copies the picture into a buffer
+/* ── write fence on the client's buffer (RKVA_FENCE) ─────────────────
+ * The race this closes (KI-16): the output thread copies the picture into a buffer
  * the client holds (an imported surface, or a placeholder it exported before decoding into it) AFTER vaEndPicture
  * returned (the AV1 pacing lets two pictures stay unfinished; measured in Chrome: the newest picture unfinished at
  * hand-out for 51-62 % of pictures, p99 50-66 ms).  Chromium never waits on a picture; its GL samples the buffer when
  * it composites, and on Mesa Panthor the GPU job waits only on dma-buf WRITE fences that are on the buffer at submit.
  * Nothing put one there, so a late copy showed as a lower band of the previous picture.
  *
- * With RKVA_FENCE=vgem the driver puts one there: before the picture goes to MPP (so before EndPicture returns) a vgem
+ * With the fence on, the driver puts one there: before the picture goes to MPP (so before EndPicture returns) a vgem
  * fence is attached to the buffer as a WRITE fence (the buffer PRIME-imported into the vgem node, then
  * DRM_IOCTL_VGEM_FENCE_ATTACH), and the output thread signals it once the copy is in the buffer.  Every GPU user of
  * the buffer (Chromium's GL, the compositor, VOP2 scan-out) then waits GPU-side; no VA call, no client change.  First
- * board run (PC, 2026-12-03, Chrome 158, 4K@120, YouTube AV1): stale-band flashes 267 -> 43 at no frame cost.
+ * board run (2026-12-03, Chrome 158, 4K@120, YouTube AV1): stale-band flashes 267 -> 43 at no frame cost.
  *
  * Rules:
  *  - vgem attaches a WRITE fence only while NO fence on the buffer is unsignalled (readers included; -EBUSY otherwise,
@@ -953,7 +953,8 @@ static void import_cpu_access(int fd, bool begin) {
  *    handles belong to an fd (epoch); a surface re-imports its buffer when the epoch or the buffer changed.
  *  - vgem must be loaded before the client starts (Chromium's GPU sandbox enumerates /dev/dri/renderD* at start) and
  *    is found by driver name, never by node number.  Never rmmod it while a buffer that carried a fence is alive.
- *  - Off unless RKVA_FENCE=vgem (or auto); AV1 only; only surfaces whose buffer the client holds. */
+ *  - On wherever a vgem render node exists (RKVA_FENCE unset, auto or vgem); any other value turns it off; AV1 only;
+ *    only surfaces whose buffer the client holds. */
 #include <libdrm/drm.h>
 #include <poll.h>
 struct rk_vgem_fence_attach { __u32 handle; __u32 flags; __u32 out_fence; __u32 pad; };
