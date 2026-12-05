@@ -1384,7 +1384,9 @@ static VAStatus rk_DestroySurfaces(VADriverContextP ctx,
         if (s->frame)      mpp_frame_deinit(&s->frame);
         if (s->zc_frame)   mpp_frame_deinit(&s->zc_frame);   /* routed between the take and out_lock */
         if (s->zc_prev)    mpp_frame_deinit(&s->zc_prev);
+        pthread_mutex_lock(&s->lock);            /* a rotation or decoder teardown clears handles under this lock */
         fence_surface_free(s);
+        pthread_mutex_unlock(&s->lock);
         if (s->prime_fd >= 0) close(s->prime_fd);
         if (s->priv_buf)   { mpp_buffer_put(s->priv_buf);        s->priv_buf   = NULL; }
         if (s->priv_group) { mpp_buffer_group_put(s->priv_group); s->priv_group = NULL; }
