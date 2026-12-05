@@ -1112,7 +1112,8 @@ static bool fence_attach_sf(RKContext *c, RKSurface *s, int vfd, VASurfaceID sid
    goes to MPP, so no output can land before the fence is on the buffer.  Only for a buffer the client holds: an
    imported surface, or a placeholder the client exported before decoding into it (pre_exported). */
 static void fence_attach(RKContext *c, RKDriver *d, VAContextID cid, VASurfaceID sid) {
-    if (!fence_mode()) return;
+    if (!fence_mode() || !c->out_started) return;   /* the output thread signals and its watchdog backs it up: without
+                                                       it (RKVA_SYNC_POLL=1, or a failed start) no fences */
     RKSurface *s = surface_by_id(d, sid);
     if (!s || !(s->imported || s->pre_exported) || s->prime_fd < 0) return;
     int vfd = fence_ctx_fd(c, d, cid);
@@ -2272,7 +2273,8 @@ static void assign_mpp_frame(MppFrame frame, RKContext *c, RKDriver *d)
     /* an imported surface: the copy writes the client's dma-buf, which wants its CPU access announced (MPP's fd of
        the buffer is valid while we hold dbuf) */
     int sync_fd = (dbuf && s->imported) ? mpp_buffer_get_fd(dbuf) : -1;
-    bool live = fence_live() && c->coding == MPP_VIDEO_CodingAV1;   /* fences are AV1-only; other codecs keep 4.5.0's path */
+    bool live = fence_live() && c->coding == MPP_VIDEO_CodingAV1 && c->out_started;   /* where fences can exist (AV1, with
+                                                                                          the output thread); else 4.5.0's path */
     long long readers_us = -1;
     if (fenced && snap >= 0) {
         /* fenced through a sync file because GPU jobs still read the buffer at attach: wait for exactly those.  They
