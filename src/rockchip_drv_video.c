@@ -37,15 +37,15 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include <unistd.h>
-#ifdef HAVE_RGA
-#include <rga/im2d.h>
-#include <rga/rga.h>
-#include <rga/drmrga.h>
-#include <rga/RgaApi.h>
-#include <rga/RgaUtils.h>
 #include <sys/ioctl.h>
+#include <sys/vfs.h>
 #include <fcntl.h>
 #include <linux/dma-buf.h>
+#include <linux/magic.h>
+#ifndef DMA_BUF_MAGIC
+#define DMA_BUF_MAGIC 0x444d4142                /* "DMAB", the dma-buf pseudo filesystem (Linux 5.3+) */
+#endif
+/* the sync-file ioctls (Linux 6.0+) for headers that predate them; used by the write fence with or without RGA */
 #ifndef DMA_BUF_IOCTL_EXPORT_SYNC_FILE
 struct dma_buf_export_sync_file { __u32 flags; __s32 fd; };
 #define DMA_BUF_IOCTL_EXPORT_SYNC_FILE _IOWR(DMA_BUF_BASE, 2, struct dma_buf_export_sync_file)
@@ -54,6 +54,12 @@ struct dma_buf_export_sync_file { __u32 flags; __s32 fd; };
 struct dma_buf_import_sync_file { __u32 flags; __s32 fd; };
 #define DMA_BUF_IOCTL_IMPORT_SYNC_FILE _IOW(DMA_BUF_BASE, 3, struct dma_buf_import_sync_file)
 #endif
+#ifdef HAVE_RGA
+#include <rga/im2d.h>
+#include <rga/rga.h>
+#include <rga/drmrga.h>
+#include <rga/RgaApi.h>
+#include <rga/RgaUtils.h>
 /* The RGA does not take part in dma-buf implicit fencing.  Before it rewrites
  * a buffer the compositor may still be reading, export that buffer's fences
  * as a sync_file and hand it to the RGA job as in_fence_fd; the RGA then
@@ -854,14 +860,13 @@ static VAStatus surface_import(RKSurface *surf, const RkImport *im, int hs, int 
         return VA_STATUS_ERROR_INVALID_PARAMETER;
     }
     VAStatus st = VA_STATUS_SUCCESS;
-    /* a dma-buf answers the dma-buf ioctls and tells its size to lseek; anything else is not DRM PRIME memory.
-       EXPORT_SYNC_FILE (Linux 6.0+) answers at once; SYNC START would wait for the buffer's write fences, ours
-       included, when the client re-imports a buffer we still fence.  Kernels without it get the old probe. */
-    struct dma_buf_export_sync_file xs = { .flags = DMA_BUF_SYNC_READ, .fd = -1 };
+    /* anything but a dma-buf is not DRM PRIME memory.  A dma-buf lives on the dma-buf filesystem (fstatfs, Linux
+       5.3+), which answers without touching the buffer; the sync ioctl, the older probe, would wait for its write
+       fences, ours included, when the client re-imports a buffer we still fence.  Kernels before 5.3: the sync ioctl. */
+    struct statfs sfs;
     struct dma_buf_sync probe = { .flags = DMA_BUF_SYNC_START | DMA_BUF_SYNC_READ };
-    bool is_dmabuf = ioctl(fd, DMA_BUF_IOCTL_EXPORT_SYNC_FILE, &xs) == 0;
-    if (is_dmabuf) close(xs.fd);
-    else if (ioctl(fd, DMA_BUF_IOCTL_SYNC, &probe) == 0) {
+    bool is_dmabuf = fstatfs(fd, &sfs) == 0 && sfs.f_type == DMA_BUF_MAGIC;
+    if (!is_dmabuf && ioctl(fd, DMA_BUF_IOCTL_SYNC, &probe) == 0) {
         is_dmabuf = true;
         probe.flags = DMA_BUF_SYNC_END | DMA_BUF_SYNC_READ;
         ioctl(fd, DMA_BUF_IOCTL_SYNC, &probe);
@@ -1909,6 +1914,7 @@ static inline void nv15_row_to_p010(const uint8_t *srow, uint16_t *drow, int n)
 static int rk_copy_into_surface(MppFrame frame, RKSurface *s, VASurfaceID sid, MppBuffer dbuf, int dhs, int dvs, bool no_infence,
                                 int *out_w, int *out_h)
 {
+    (void)no_infence;                            /* used by the RGA lanes only */
     MppBuffer      buf    = mpp_frame_get_buffer(frame);
     int            fwidth = (int)mpp_frame_get_width(frame);
     int            fheight= (int)mpp_frame_get_height(frame);
