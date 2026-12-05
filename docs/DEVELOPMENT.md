@@ -479,14 +479,17 @@ fence only while nothing is pending on the buffer (-EBUSY otherwise), so a fence
 buffer's previous picture) `fence_attach_sf` snapshots those readers (`DMA_BUF_IOCTL_EXPORT_SYNC_FILE`), attaches the
 vgem fence as a READ fence (allowed while only readers are pending), and exports everything and imports it back as
 WRITE fences (`DMA_BUF_IOCTL_IMPORT_SYNC_FILE`), and that picture's copy waits on the snapshot only (`RKSurface.vg_snap1`,
-handed to the output thread under the surface lock): those readers predate the fence, so none waits on one this thread
-signals later; an unfenced copy in fence mode waits with a
+handed to the output thread under the surface lock): those readers predate the fence, so none waits on it (through the
+GPU's queue order one can still sit behind a job that waits on another of our fences, which the 40 ms bound covers); an
+unfenced AV1 copy in fence mode waits with a
 bounded `poll()` and, past the bound, releases the decoder's pending fences (a GPU reader of that buffer can be queued
 behind one of them: a cycle this thread alone could not break, seen as a 10 s stall before the bound existed); every
 path a picture can take releases its fence (gen bumps, `av1_refuse`, no-output pictures, teardown, a 500 ms watchdog on
-the output thread); one vgem fd per decoder, re-opened after `FENCE_ROTATE` fences at a moment with none pending, because
-vgem never frees a signalled fence's id slot while the fd lives. `RKVA_FENCE=off|auto|vgem`; the node is found by
-driver name. Evidence: `evidence/2026-12-03-write-fence/`.
+the output thread, under `out_lock` like every routing); one vgem fd per decoder, re-opened after `FENCE_ROTATE` fences
+at a moment with none pending, because vgem never frees a signalled fence's id slot while the fd lives (the surfaces'
+handles on the old fd are forgotten first: a later `GEM_CLOSE` would hit whatever file reuses the number). The
+fence-mode copy rules apply to AV1 only; other codecs keep 4.5.0's copy path. `RKVA_FENCE` unset, `auto` or `vgem` =
+on, anything else = off; the node is found by driver name. Evidence: `evidence/2026-12-03-write-fence/`.
 
 ## Firefox process model
 
