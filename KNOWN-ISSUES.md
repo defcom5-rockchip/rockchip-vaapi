@@ -503,8 +503,9 @@ written it shows the surface's previous content (or green on a surface's first u
   small: each repeated the picture just before the previous one and differed little from it, while the fence-off
   flashes show pictures up to 14 screen updates old and differ far more. Most likely a repeated frame that the
   recorder's test catches, not an unfinished copy. By eye (2026-12-05, the same stretch on 4.6.0 at 3840×2160@120,
-  sound on, MPP `+pd36`, no recorder): "no flicker with fix on", said during the eagle; the run then played through
-  the snow with 1.0 % of frames dropped, no stall, and all 88 busy pictures fenced through a sync file.
+  sound on, MPP `+pd36`, no recorder): no flicker in either scene ("no flicker with fix on", said during the eagle;
+  "the snow looked clean too"). That viewing dropped 1.0 % of its frames (none in the eagle), with no stall, and all
+  88 busy pictures were fenced through a sync file.
   Needs `vgem` loaded before the browser starts (Chromium's GPU
   sandbox lists the render nodes at start); without it the driver logs "no vgem render node" and behaves as 4.5.0.
   `RKVA_FENCE=off` restores 4.5.0. Not covered: a stream with film grain (the fence goes on the display surface there,
