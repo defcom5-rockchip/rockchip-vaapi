@@ -1036,22 +1036,15 @@ static unsigned vg_epoch_next;                  /* every vgem fd opened gets its
    old fd's dead id slots go with it; the surfaces' handles of that epoch are gone, they re-import).  -1 = no vgem. */
 static int fence_ctx_fd(RKContext *c, RKDriver *d, VAContextID cid) {
     if (!fence_live()) return -1;
-    if (c->vg_fd1 && c->vg_attached >= FENCE_ROTATE && !fence_ctx_pending(d, cid)) {
-        int nfd = open(vgem_path, O_RDWR | O_CLOEXEC);
-        if (nfd >= 0) {
-            /* the surfaces' handles on the old fd die with it: forget them first, or a later GEM_CLOSE would land on
-               whatever file reuses that fd number (another decoder's vgem fd, the GPU driver's) */
-            for (int i = 0; i < MAX_SURFACES; i++) {
-                RKSurface *s = &d->surfaces[i];
-                if (!s->used || s->vg_epoch != c->vg_epoch) continue;
-                pthread_mutex_lock(&s->lock);
-                if (s->vg_epoch == c->vg_epoch) s->vg_handle = 0;
-                pthread_mutex_unlock(&s->lock);
-            }
-            close(c->vg_fd1 - 1);
-            LOG("fence: context 0x%x: vgem fd re-opened after %u fences", cid, c->vg_attached);
-            c->vg_fd1 = nfd + 1; c->vg_epoch = __atomic_add_fetch(&vg_epoch_next, 1, __ATOMIC_RELAXED); c->vg_attached = 0;
-        }
+    /* Rotation: the old fd goes the way fence_ctx_close takes it (its surfaces' handles forgotten under their locks,
+       then the fd closed), under out_lock like every surface teardown, so a DestroySurfaces cannot GEM_CLOSE a handle
+       of that fd while it closes.  trylock: never make the decoder wait for a copy; the next picture tries again. */
+    if (c->vg_fd1 && c->vg_attached >= FENCE_ROTATE && !fence_ctx_pending(d, cid) &&
+        pthread_mutex_trylock(&c->out_lock) == 0) {
+        unsigned n = c->vg_attached;
+        fence_ctx_close(c, d);
+        pthread_mutex_unlock(&c->out_lock);
+        LOG("fence: context 0x%x: vgem fd re-opened after %u fences", cid, n);
     }
     if (!c->vg_fd1) {
         if (c->vg_open_failed) return -1;
