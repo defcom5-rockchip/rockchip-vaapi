@@ -129,6 +129,11 @@ Plaid Pi's MPP `+pd36` was installed: the +pd35 build plus a parser fix that rem
   fewer dropped frames mean fewer repeats.
 - With +pd36 the busy pictures fall from about 165 a run to 89-98 at 120 Hz and 28 at 60 Hz (the decoder keeps further
   ahead), drops fall to 0.8-0.9 % (none in the eagle) and the media keeps 0.998-0.999 of real time.
+- By eye, 04:42-04:49, at the board: a desktop launcher with the measured Chrome command line, a throwaway profile,
+  the whole 2290-2655 cut, sound on, +pd36, 120 Hz, no recorder. Verdict: "no flicker with fix on", given during the
+  eagle. That viewing's numbers: 214 of 22,041 frames dropped (1.0 %; eagle 0, snow 212), no stall, 22,800 fences
+  attached, 88 busy pictures all fenced through a sync file (readers p50 7 µs, max 1.4 ms), 0 failed, late, broken or
+  cut short.
 - Not tested: VP9 on the import path, which the fence does not cover (720 copies a run in the 20 s VP9 lead-in, on 23
   surfaces, no flash near any of them); film grain streams; Chromium; streams other than itag 401; 1080p; a boot
   without vgem. Nobody watched the screen; the counts come from the recorder.

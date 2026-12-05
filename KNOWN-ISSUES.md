@@ -4,7 +4,7 @@ Hardware-verified on Orange Pi 5B (RK3588S) unless noted. Reports from other
 RK3588/RK3588S boards are welcome — decode silicon is identical across the two,
 so behaviour should match.
 
-Current as of **v4.6.0** (2026-12-04).
+Current as of **v4.6.0** (2026-12-05).
 
 ---
 
@@ -418,8 +418,8 @@ https://github.com/defcom5-rockchip/mpp/releases/tag/pd35.
 
 **Status:** fixed in v4.6.0 (a dma-buf write fence, below) · start-up flicker fixed in 3.5.0 · the mid-stream case
 measured on 4.5.0's import path 2026-12-02 and its fix measured 2026-12-03 to 12-05 (4.6.0: 267 flashes per six-minute
-run of hard scenes without the fence, 0–1 with it in seven runs, no frames lost, no freeze; the two earlier builds left
-43 and 21–40; details in `evidence/2026-12-03-write-fence/`)
+run of hard scenes without the fence, 0–1 with it in seven runs, no frames lost, no freeze, no flicker seen by eye;
+the two earlier builds left 43 and 21–40; details in `evidence/2026-12-03-write-fence/`)
 
 Chrome and Chromium never wait for a picture they decoded: they sync each surface once, when they import it, and
 composite its dma-buf whenever the picture is due; vaapi_wrapper.cc even notes that vaEndPicture "should not be
@@ -502,7 +502,9 @@ written it shows the surface's previous content (or green on a surface's first u
   without; no stall over 0.5 s; kernel memory flat. The two flashes left had only fenced copies near them and were
   small: each repeated the picture just before the previous one and differed little from it, while the fence-off
   flashes show pictures up to 14 screen updates old and differ far more. Most likely a repeated frame that the
-  recorder's test catches, not an unfinished copy (not checked by eye).
+  recorder's test catches, not an unfinished copy. By eye (2026-12-05, the same stretch on 4.6.0 at 3840×2160@120,
+  sound on, MPP `+pd36`, no recorder): "no flicker with fix on", said during the eagle; the run then played through
+  the snow with 1.0 % of frames dropped, no stall, and all 88 busy pictures fenced through a sync file.
   Needs `vgem` loaded before the browser starts (Chromium's GPU
   sandbox lists the render nodes at start); without it the driver logs "no vgem render node" and behaves as 4.5.0.
   `RKVA_FENCE=off` restores 4.5.0. Not covered: a stream with film grain (the fence goes on the display surface there,
@@ -734,6 +736,25 @@ the 8-bit run, where zero-copy exists).
 Process", End process) clears it without closing the tab: Chrome starts a new one at once (seen once; the buffer count
 went back to 26). A reload helps when the video then starts on AV1. `RKVA_HIDE_AV1=1` in the browser's environment
 hides AV1 from it, which should keep YouTube on VP9 so that no switch happens (not tested).
+
+---
+
+## KI-24: YouTube in Chrome plays 2160p60 as VP9, not AV1, after a playback that dropped many frames (v4.6.0)
+
+**Status:** external (YouTube's player keeps a 30-day cap in the site's local storage) · fix below, no sign-out
+
+After a playback in which many frames dropped, YouTube's player can cap AV1 at 60 frames a second below 2160p. The
+site's local storage then holds `yt-player-performance-cap` = `{"1p60":2159}` and
+`yt-player-performance-cap-active-set` = `["1p60"]`, kept 30 days. From then on 2160p60 plays as VP9 in that browser
+profile, while AV1 at 1440p60 and at 2160p30 still plays and Firefox (its own storage) keeps getting AV1 at 2160p60:
+it looks like a decoder limit and is not one. Seen 2026-12-05 on an Orange Pi 5 Plus with Chrome 158: the cap was set
+during a session with the 4.5.0 driver; Chrome's own record for AV1 2160p60 (the profile's `shared_proto_db`, which
+`navigator.mediaCapabilities` answers from) showed only 1.6 % dropped, and removing the two keys alone brought AV1
+2160p60 back. To remove them and stay signed in: on youtube.com open the console (F12; type `allow pasting` if Chrome
+asks), run
+`localStorage.removeItem('yt-player-performance-cap'); localStorage.removeItem('yt-player-performance-cap-active-set')`
+and reload. Or wait 30 days. Heavy drops set the cap again. The keys' meaning ("1" = AV1, "p60" = 60 fps, 2159 =
+below 2160p) is read from their values, not from YouTube's code.
 
 ## Reporting
 
