@@ -965,7 +965,7 @@ static void import_cpu_access(int fd, bool begin) {
  *    is found by driver name, never by node number.  Never rmmod it while a buffer that carried a fence is alive.
  *  - On wherever a vgem render node exists (RKVA_FENCE unset, auto or vgem); any other value turns it off; AV1 only;
  *    only surfaces whose buffer the client holds. */
-#include <libdrm/drm.h>
+#include <drm/drm.h>       /* the kernel's uapi copy (linux-libc-dev): GEM close, PRIME import, version */
 #include <poll.h>
 struct rk_vgem_fence_attach { __u32 handle; __u32 flags; __u32 out_fence; __u32 pad; };
 struct rk_vgem_fence_signal { __u32 fence; __u32 flags; };
