@@ -23,6 +23,7 @@
 #define _GNU_SOURCE
 #include <va/va_backend.h>
 #include <va/va_drmcommon.h>
+#include <va/va_backend_vpp.h>
 #include <rockchip/rk_mpi.h>
 #include <rockchip/mpp_frame.h>
 #include <rockchip/mpp_packet.h>
@@ -133,6 +134,7 @@ static inline bool rga_legacy_init(void)
 #include "h264.h"
 #include "hevc.h"
 #include "av1.h"
+#include "vpp.h"
 
 /* DRM fourccs spelled out, never as hex literals: KI-3 (v2.0.0–v2.1.2) was
  * DRM_FORMAT_GR1616 mistyped as "GR16" — a fourcc that does not exist. */
@@ -175,12 +177,16 @@ static inline long long rk_now_us(void) { struct timespec ts; clock_gettime(CLOC
  * Slots cost nothing until a client asks for them. */
 #define MAX_SURFACES  128
 #define MAX_BUFFERS  256
+/* Video processing contexts (VAProfileNone / VAEntrypointVideoProc, see "video processing" below).  They are not
+ * decoders: a slot is three words.  Chromium 160 and newer keeps one beside each of its decoders. */
+#define MAX_VPP       32
 
 /* VA object ID namespaces */
 #define CONFIG_ID_BASE   0x01000000u
 #define CONTEXT_ID_BASE  0x02000000u
 #define SURFACE_ID_BASE  0x03000000u
 #define BUFFER_ID_BASE   0x04000000u
+#define VPP_ID_BASE      0x05000000u
 
 /* ── data structures ─────────────────────────────────────────── */
 
@@ -470,11 +476,20 @@ typedef struct {
     unsigned short img_w, img_h; /* VAImage buffers: the size the image was created with (bounds for GetImage) */
 } RKBuffer;
 
+/* A video processing context (see "video processing" below): the surface it writes between vaBeginPicture and
+   vaEndPicture, and how many blits have gone into it since. */
+typedef struct {
+    bool         used;
+    VASurfaceID  target;       /* VA_INVALID_SURFACE outside a picture */
+    unsigned     layers;
+} RKVpp;
+
 typedef struct {
     RKConfig   configs [MAX_CONFIGS];
     RKContext  contexts[MAX_CONTEXTS];
     RKSurface  surfaces[MAX_SURFACES];
     RKBuffer   buffers [MAX_BUFFERS];
+    RKVpp      vpp     [MAX_VPP];        /* claimed and released under obj_lock */
     /* Guards claiming and releasing buffer slots. vaCreateBuffer used to find a free slot and mark it used in
        two unlocked steps; a decoding thread creating slice/parameter buffers and another thread creating image
        buffers (vaCreateImage/vaDeriveImage, e.g. ffmpeg's hwframe transfer) could claim the same slot. One
@@ -514,6 +529,12 @@ static RKSurface *surface_by_id(RKDriver *d, VASurfaceID id) {
 static RKBuffer *buffer_by_id(RKDriver *d, VABufferID id) {
     unsigned idx = id - BUFFER_ID_BASE;
     return (idx < MAX_BUFFERS && d->buffers[idx].used) ? &d->buffers[idx] : NULL;
+}
+
+/* A context id of the video processing kind (its own id range: context_by_id() never finds one, and the reverse). */
+static RKVpp *vpp_by_id(RKDriver *d, VAContextID id) {
+    unsigned idx = id - VPP_ID_BASE;
+    return (idx < MAX_VPP && d->vpp[idx].used) ? &d->vpp[idx] : NULL;
 }
 
 /* Zero-copy eligibility is reversible: a client that keeps rendering into surfaces whose held frame it never exported
@@ -578,6 +599,12 @@ static void fence_surface_free(RKDriver *d, RKSurface *s);  /* write fence (RKVA
 static void vg_handle_close(RKDriver *d, RKSurface *s);     /* closes a vgem handle unless another surface holds it */
 static void fence_ctx_close(RKContext *c, RKDriver *d);
 static void out_thread_stop(RKContext *c);
+/* video processing (see "video processing" below): the context and picture calls of a context that is no decoder */
+static VAStatus vpp_create(RKDriver *d, VAContextID *out_id);
+static VAStatus vpp_destroy(RKDriver *d, VAContextID id);
+static VAStatus vpp_begin(RKDriver *d, RKVpp *v, VAContextID id, VASurfaceID target);
+static VAStatus vpp_render(VADriverContextP ctx, RKVpp *v, VAContextID id, VABufferID *buffers, int n);
+static VAStatus vpp_end(RKVpp *v, VAContextID id);
 
 /* Tear an MPP decoder down without stranding its buffers.
  *
@@ -660,6 +687,51 @@ static VAStatus rk_Terminate(VADriverContextP ctx) {
     return VA_STATUS_SUCCESS;
 }
 
+/* ── video processing: who is offered it ─────────────────────────
+ * VAProfileNone / VAEntrypointVideoProc (see "video processing" below) is on the menu for Chromium only, unless
+ * RKVA_VPP says otherwise:
+ *   unset, auto   Chromium (its GPU process or its out-of-process video decoder, recognised by command line), and a
+ *                 process whose command line cannot be read at all (a sandbox that closed /proc before the driver
+ *                 was loaded: it cannot be told apart, and no client known to need the old menu runs that way)
+ *   1, on, yes    every client
+ *   0, off, no    nobody: the menu of 5.0.0
+ * Why not everybody: mpv puts its vavpp filter in front of the display for --deinterlace as soon as a driver has
+ * the entrypoint, and with no deinterlacing filter behind it (there is none here) that filter passes interlaced
+ * frames through untouched.  Without the entrypoint mpv falls back to its software deinterlacer, which works
+ * (KI-20).  Chromium, the client the entrypoint is for, cannot decode in hardware without it from version 160 on.
+ * The client is recognised once, in __vaDriverInit: Chromium's sandbox closes /proc later. */
+static int g_vpp_client = -1;                   /* 1 = Chromium, 0 = another client, 2 = cannot tell */
+static void vpp_client_detect(void) {
+    if (__atomic_load_n(&g_vpp_client, __ATOMIC_ACQUIRE) >= 0) return;
+    int r = 2;
+    FILE *f = fopen("/proc/self/cmdline", "rb");
+    if (f) {
+        char buf[4096]; size_t n = fread(buf, 1, sizeof buf - 1, f); fclose(f);
+        for (size_t i = 0; i < n; i++) if (buf[i] == 0) buf[i] = ' ';
+        buf[n] = 0;
+        r = (strstr(buf, "--type=gpu-process") ||            /* Chromium / Chrome GPU process */
+             strstr(buf, "--utility-sub-type=media.mojom."))   /* Chromium out-of-process video decoder */
+            ? 1 : 0;
+    }
+    __atomic_store_n(&g_vpp_client, r, __ATOMIC_RELEASE);
+}
+static int vpp_mode(void) {                     /* 2 = every client, 1 = by client (RKVA_VPP unset or auto), 0 = nobody */
+    static int v = -1;
+    if (v < 0) {
+        const char *e = getenv("RKVA_VPP");
+        bool all = e && (!strcmp(e, "1") || !strcmp(e, "on") || !strcmp(e, "yes"));
+        bool off = e && (!strcmp(e, "0") || !strcmp(e, "off") || !strcmp(e, "no"));
+        if (e && *e && !all && !off && strcmp(e, "auto"))
+            LOG("vpp: RKVA_VPP=%s is not one of auto, 1, on, yes, 0, off, no: deciding by client", e);
+        v = all ? 2 : off ? 0 : 1;
+    }
+    return v;
+}
+static bool vpp_offered(void) {
+    int m = vpp_mode();
+    return m == 2 || (m == 1 && __atomic_load_n(&g_vpp_client, __ATOMIC_ACQUIRE) > 0);
+}
+
 static VAStatus rk_QueryConfigProfiles(VADriverContextP ctx,
                                        VAProfile *list, int *n) {
     (void)ctx;
@@ -688,6 +760,9 @@ static VAStatus rk_QueryConfigProfiles(VADriverContextP ctx,
        parameters (av1.c).  RKVA_HIDE_AV1=1 hides it. */
     if (!getenv("RKVA_HIDE_AV1"))
         list[i++] = VAProfileAV1Profile0;
+    /* Video processing, no codec: for the clients vpp_offered() names (Chromium 160+ needs it to decode at all). */
+    if (vpp_offered())
+        list[i++] = VAProfileNone;
     *n = i;
     return VA_STATUS_SUCCESS;
 }
@@ -706,6 +781,11 @@ static VAStatus rk_QueryConfigEntrypoints(VADriverContextP ctx,
                                           VAProfile profile,
                                           VAEntrypoint *list, int *n) {
     (void)ctx;
+    if (profile == VAProfileNone && vpp_offered()) {
+        list[0] = VAEntrypointVideoProc;
+        *n = 1;
+        return VA_STATUS_SUCCESS;
+    }
     if (profile_to_coding(profile) == MPP_VIDEO_CodingUnused)
         return VA_STATUS_ERROR_UNSUPPORTED_PROFILE;
     list[0] = VAEntrypointVLD;
@@ -717,15 +797,15 @@ static VAStatus rk_GetConfigAttributes(VADriverContextP ctx,
                                        VAProfile profile,
                                        VAEntrypoint entrypoint,
                                        VAConfigAttrib *list, int n) {
-    (void)ctx; (void)entrypoint;
+    (void)ctx;
     for (int i = 0; i < n; i++) {
         LOG("GetConfigAttributes: type=%d", list[i].type);
         switch (list[i].type) {
         case VAConfigAttribRTFormat:
             list[i].value = rt_formats_for(profile);
             break;
-        case VAConfigAttribDecSliceMode:
-            list[i].value = VA_DEC_SLICE_MODE_NORMAL;
+        case VAConfigAttribDecSliceMode:        /* a decoder's attribute: video processing takes no slices */
+            list[i].value = (entrypoint == VAEntrypointVideoProc && vpp_offered()) ? VA_ATTRIB_NOT_SUPPORTED : VA_DEC_SLICE_MODE_NORMAL;
             break;
         case VAConfigAttribEncryption:
             list[i].value = VA_ATTRIB_NOT_SUPPORTED;
@@ -746,11 +826,13 @@ static VAStatus rk_CreateConfig(VADriverContextP ctx,
     LOG("CreateConfig: profile=%d entrypoint=%d n_attribs=%d",
         profile, entrypoint, n_attribs);
 
-    if (profile_to_coding(profile) == MPP_VIDEO_CodingUnused) {
+    /* VAProfileNone has the one entrypoint VideoProc, and only for a client it is offered to; every codec has VLD */
+    bool none = profile == VAProfileNone && vpp_offered();
+    if (!none && profile_to_coding(profile) == MPP_VIDEO_CodingUnused) {
         LOG("CreateConfig: unsupported profile %d", profile);
         return VA_STATUS_ERROR_UNSUPPORTED_PROFILE;
     }
-    if (entrypoint != VAEntrypointVLD) {
+    if (entrypoint != (none ? VAEntrypointVideoProc : VAEntrypointVLD)) {
         LOG("CreateConfig: unsupported entrypoint %d", entrypoint);
         return VA_STATUS_ERROR_UNSUPPORTED_ENTRYPOINT;
     }
@@ -1543,6 +1625,8 @@ static VAStatus rk_CreateContext(VADriverContextP ctx,
 
     RKConfig *cfg = config_by_id(d, config_id);
     if (!cfg) return VA_STATUS_ERROR_INVALID_CONFIG;
+    if (cfg->entrypoint == VAEntrypointVideoProc)      /* no decoder: a slot of its own kind, see "video processing" */
+        return vpp_create(d, out_id);
 
     MppCodingType coding = profile_to_coding(cfg->profile);
     if (coding == MPP_VIDEO_CodingUnused)
@@ -1659,6 +1743,7 @@ static VAStatus rk_CreateContext(VADriverContextP ctx,
 static VAStatus rk_DestroyContext(VADriverContextP ctx, VAContextID id) {
     LOG("DestroyContext: ctx=0x%x", id);
     RKDriver *d = drv_from_ctx(ctx);
+    if (vpp_by_id(d, id)) return vpp_destroy(d, id);
     RKContext *c = context_by_id(d, id);
     if (!c) return VA_STATUS_ERROR_INVALID_CONTEXT;
     /* Teardown and clear under the slot's lock, so a vaSyncSurface on another thread (mpv's VO exporting a
@@ -1791,6 +1876,8 @@ static VAStatus rk_BeginPicture(VADriverContextP ctx,
                                  VASurfaceID render_target) {
     LOG("BeginPicture: ctx=0x%x surface=0x%x", ctx_id, render_target);
     RKDriver  *d = drv_from_ctx(ctx);
+    RKVpp     *v = vpp_by_id(d, ctx_id);
+    if (v) return vpp_begin(d, v, ctx_id, render_target);   /* the target's decode state (gen, ctx_id, decoded) stays */
     RKContext *c = context_by_id(d, ctx_id);
     if (!c) return VA_STATUS_ERROR_INVALID_CONTEXT;
 
@@ -1843,6 +1930,8 @@ static VAStatus rk_RenderPicture(VADriverContextP ctx,
                                   VAContextID ctx_id,
                                   VABufferID *buffers, int n) {
     RKDriver  *d = drv_from_ctx(ctx);
+    RKVpp     *v = vpp_by_id(d, ctx_id);
+    if (v) return vpp_render(ctx, v, ctx_id, buffers, n);
     RKContext *c = context_by_id(d, ctx_id);
     if (!c) return VA_STATUS_ERROR_INVALID_CONTEXT;
 
@@ -3706,6 +3795,8 @@ static int picture_is_10bit(const RKContext *c) {
 static VAStatus rk_EndPicture(VADriverContextP ctx, VAContextID ctx_id) {
     LOG("EndPicture: ctx=0x%x", ctx_id);
     RKDriver  *d = drv_from_ctx(ctx);
+    RKVpp     *v = vpp_by_id(d, ctx_id);
+    if (v) return vpp_end(v, ctx_id);
     RKContext *c = context_by_id(d, ctx_id);
     if (!c) return VA_STATUS_ERROR_INVALID_CONTEXT;
 
@@ -3902,6 +3993,343 @@ static VAStatus rk_SyncSurface2(VADriverContextP ctx,
                                   VASurfaceID id, uint64_t timeout_ns) {
     (void)timeout_ns;
     return rk_SyncSurface(ctx, id);
+}
+
+/* ── video processing (VAProfileNone / VAEntrypointVideoProc) ────────
+ * A second kind of context beside the decoders.  It writes a rectangle of one surface, scaled, into a rectangle of
+ * another, on the CPU (vpp.c).  It is here for Chromium 160 and newer, which clears every surface it allocates or
+ * imports for a decoder with such a blit from a 16x16 surface of zeros (VaapiVideoDecoder::ClearVASurfaceWithVpp),
+ * and which gives up hardware decoding at the first surface ("Failed to clear VASurface with VPP") when the driver
+ * has no video processing entrypoint.
+ *
+ * What it is:
+ *  - NV12 and P010 in and out, in any pairing; nearest-neighbour scaling.  No colour conversion, no filters, no
+ *    rotation, mirroring or blending: a pipeline that asks for one is refused, never run without it (vpp_blit), and
+ *    the capability queries (vtable_vpp) say the same.
+ *  - A context is a slot in RKDriver.vpp, not an RKContext: no MPP decoder, no threads, and none of the 8 decoder
+ *    slots.
+ *  - The blit runs inside vaRenderPicture, one per pipeline buffer, and is finished when that call returns.
+ *    vaEndPicture has nothing left to do and vaSyncSurface on the target nothing to wait for.
+ *  - The target's decode state does not change: gen, ctx_id, decoded and pre_exported stay as they were.  A surface
+ *    Chromium exported and then cleared is still "exported before its first decode" when the decoder gets it (the
+ *    importer rule, rk_BeginPicture), and vaSyncSurface on it returns at once.
+ *  - A decode still in flight on either surface is waited for first, as vaSyncSurface would, and a frame MPP still
+ *    holds for either one (zero-copy) is copied into the surface's own buffer, which is what a blit reads and writes.
+ *  - A target whose buffer the client holds (imported, or exported before decoding) may still be read by the GPU.
+ *    The write waits for those readers, at most VPP_READER_MS, and then goes ahead: Chromium holds its VA lock across
+ *    the call, and a reader can never be waiting on this thread (write fences are signalled by the decoders' output
+ *    threads).  The decode copy's START ioctl is left out as it is in fence mode: it would wait without a bound, and
+ *    for a CPU writer it does nothing else on arm64.
+ *  - Each buffer is held by reference for the blit, read under its surface's lock; no two surface locks are ever
+ *    held together and none is held while pixels move.
+ *  - Offered to Chromium only, unless RKVA_VPP says otherwise (vpp_offered above).
+ */
+#define VPP_READER_MS 100     /* longest wait for the GPU users of a buffer the client holds, before a blit touches it */
+
+static VAStatus vpp_create(RKDriver *d, VAContextID *out_id) {
+    pthread_mutex_lock(&d->obj_lock);
+    for (unsigned i = 0; i < MAX_VPP; i++) {
+        if (d->vpp[i].used) continue;
+        d->vpp[i].used   = true;
+        d->vpp[i].target = VA_INVALID_SURFACE;
+        d->vpp[i].layers = 0;
+        pthread_mutex_unlock(&d->obj_lock);
+        *out_id = VPP_ID_BASE + i;
+        LOG("CreateContext: video processing context 0x%x", (unsigned)*out_id);
+        return VA_STATUS_SUCCESS;
+    }
+    pthread_mutex_unlock(&d->obj_lock);
+    LOG("CreateContext: all %d video processing contexts in use", MAX_VPP);
+    return VA_STATUS_ERROR_ALLOCATION_FAILED;
+}
+
+static VAStatus vpp_destroy(RKDriver *d, VAContextID id) {
+    pthread_mutex_lock(&d->obj_lock);
+    RKVpp *v = vpp_by_id(d, id);
+    if (v) v->used = false;
+    pthread_mutex_unlock(&d->obj_lock);
+    return v ? VA_STATUS_SUCCESS : VA_STATUS_ERROR_INVALID_CONTEXT;
+}
+
+static VAStatus vpp_begin(RKDriver *d, RKVpp *v, VAContextID id, VASurfaceID target) {
+    if (!surface_by_id(d, target)) {
+        LOG("BeginPicture: vpp ctx=0x%x: no surface 0x%x", (unsigned)id, (unsigned)target);
+        return VA_STATUS_ERROR_INVALID_SURFACE;
+    }
+    v->target = target;
+    v->layers = 0;
+    return VA_STATUS_SUCCESS;
+}
+
+/* Does the pipeline ask for a colour conversion?  Both sides name a standard, or a range, and they differ.  A side
+   left at None (Chromium leaves both) asks for nothing. */
+static bool vpp_converts_colour(const VAProcPipelineParameterBuffer *p) {
+    const VAProcColorProperties *in = &p->input_color_properties, *out = &p->output_color_properties;
+    VAProcColorStandardType a = p->surface_color_standard, b = p->output_color_standard;
+    if (in->color_range != VA_SOURCE_RANGE_UNKNOWN && out->color_range != VA_SOURCE_RANGE_UNKNOWN &&
+        in->color_range != out->color_range)
+        return true;
+    if (a == VAProcColorStandardNone || b == VAProcColorStandardNone) return false;
+    if (a != b) return true;
+    return a == VAProcColorStandardExplicit &&
+           (in->colour_primaries != out->colour_primaries || in->transfer_characteristics != out->transfer_characteristics ||
+            in->matrix_coefficients != out->matrix_coefficients);
+}
+
+/* The matrix the background colour is converted with: the one the output names, BT.709 if it names another, and
+   by size if it names none (SD is BT.601). */
+static bool vpp_background_bt601(const VAProcPipelineParameterBuffer *p, int height) {
+    unsigned mc = p->output_color_properties.matrix_coefficients;     /* H.273: 1 = BT.709, 5 and 6 = BT.601 */
+    switch (p->output_color_standard) {
+    case VAProcColorStandardBT601:
+    case VAProcColorStandardBT470BG:
+    case VAProcColorStandardSMPTE170M: return true;
+    case VAProcColorStandardNone:      return height <= 576;
+    case VAProcColorStandardExplicit:  return mc == 5 || mc == 6 || ((mc == 0 || mc == 2) && height <= 576);
+    default:                           return false;
+    }
+}
+
+/* Before a blit touches a surface: a picture still being decoded into it comes first, and a frame MPP still holds
+   for it goes into the surface's own buffer.  keep_exported as for surface_zc_materialize: the source keeps a frame
+   the client was handed, the target gives it up (the client renders into the surface again). */
+static VAStatus vpp_settle(VADriverContextP ctx, VASurfaceID id, bool keep_exported) {
+    RKDriver  *d = drv_from_ctx(ctx);
+    RKSurface *s = surface_by_id(d, id);
+    if (!s) return VA_STATUS_ERROR_INVALID_SURFACE;
+    pthread_mutex_lock(&s->lock);
+    bool busy = !s->decoded && s->ctx_id != 0;
+    pthread_mutex_unlock(&s->lock);
+    VAStatus st = VA_STATUS_SUCCESS;
+    if (busy) {
+        st = rk_sync_wait(ctx, id);
+        s = surface_by_id(d, id);                /* the wait may have outlived the surface */
+        if (!s) return VA_STATUS_ERROR_INVALID_SURFACE;
+    }
+    surface_zc_materialize(d, s, keep_exported); /* does nothing unless a frame is held */
+    return st;
+}
+
+/* What a blit needs of one surface: its buffer, held by reference, and the picture's layout in it. */
+typedef struct {
+    MppBuffer  buf;
+    RkVppImage im;
+    int        fd;         /* the buffer's fd (MPP's, valid while buf is held) */
+    bool       imported;   /* the client's own dma-buf */
+    bool       held;       /* the client holds the buffer and may use it outside VA: imported, or exported before decoding */
+} VppSurf;
+
+/* Read the surface under its lock and take a reference on its buffer (dropped by the caller with mpp_buffer_put).
+   source: a surface whose picture could not be decoded has nothing to read. */
+static VAStatus vpp_surf_get(RKSurface *s, bool source, VppSurf *o) {
+    memset(o, 0, sizeof *o);
+    o->fd = -1;
+    pthread_mutex_lock(&s->lock);
+    VAStatus st = (s->dying || !s->priv_buf) ? VA_STATUS_ERROR_INVALID_SURFACE
+                : (source && s->decoded && s->decode_failed) ? VA_STATUS_ERROR_DECODING_ERROR : VA_STATUS_SUCCESS;
+    bool   ten = surf_is_10bit(s);
+    int    hs = s->hstride ? s->hstride : s->width, vs = s->vstride ? s->vstride : s->height;
+    int    w = s->width, h = s->height, irows = s->imp_rows;
+    size_t isize = s->imp_size;
+    if (st == VA_STATUS_SUCCESS) {
+        o->buf = s->priv_buf;
+        mpp_buffer_inc_ref(o->buf);
+        o->imported = s->imported;
+        o->held     = s->imported || s->pre_exported;
+    }
+    pthread_mutex_unlock(&s->lock);
+    if (st != VA_STATUS_SUCCESS) return st;
+    /* the layout every reader and writer of priv_buf uses: both planes at one pitch, chroma after vstride rows */
+    size_t   bps = ten ? 2 : 1, pitch = (size_t)(hs > 0 ? hs : 0) * bps, uv = pitch * (size_t)(vs > 0 ? vs : 0);
+    size_t   size = o->imported ? isize : mpp_buffer_get_size(o->buf);
+    uint8_t *base = (uint8_t *)mpp_buffer_get_ptr(o->buf);
+    if (!base || !pitch || w <= 0 || h <= 0 || size <= uv) {
+        mpp_buffer_put(o->buf);
+        o->buf = NULL;
+        return VA_STATUS_ERROR_INVALID_SURFACE;
+    }
+    o->fd = mpp_buffer_get_fd(o->buf);
+    o->im = (RkVppImage){ .base = base, .pitch = pitch, .uv_offset = uv, .ten = ten, .width = w, .height = h,
+                          .rows = (o->imported && irows < vs) ? irows : vs,   /* a client's buffer may end early */
+                          .uv_rows = (int)((size - uv) / pitch) };
+    return VA_STATUS_SUCCESS;
+}
+
+/* CPU reads of a client's own buffer (an imported surface as the source): wait, with a bound, for whoever still
+   writes it, then tell the exporter -- a device may have written it, and the CPU must not read its cached copy.
+   false = still being written after the bound: the read goes ahead without the ioctl, which would wait unbounded. */
+static bool vpp_read_begin(int fd) {
+    struct pollfd pf = { .fd = fd, .events = POLLIN };
+    if (!(poll(&pf, 1, VPP_READER_MS) > 0 && (pf.revents & POLLIN))) return false;
+    struct dma_buf_sync s = { .flags = DMA_BUF_SYNC_START | DMA_BUF_SYNC_READ };
+    ioctl(fd, DMA_BUF_IOCTL_SYNC, &s);
+    return true;
+}
+static void vpp_read_end(int fd) {
+    struct dma_buf_sync s = { .flags = DMA_BUF_SYNC_END | DMA_BUF_SYNC_READ };
+    ioctl(fd, DMA_BUF_IOCTL_SYNC, &s);
+}
+
+/* One pipeline buffer: p->surface, or a region of it, into the context's target. */
+static VAStatus vpp_blit(VADriverContextP ctx, RKVpp *v, VAContextID id, const VAProcPipelineParameterBuffer *p) {
+    RKDriver   *d = drv_from_ctx(ctx);
+    VASurfaceID sid = p->surface, tid = v->target;
+    /* What this path does not do is refused: a blit that left a filter or a conversion out without a word would hand
+       the client a picture it did not ask for. */
+    if (p->num_filters) {
+        LOG("vpp: ctx=0x%x: %u filter(s) asked for and none exist here: refused", (unsigned)id, p->num_filters);
+        return VA_STATUS_ERROR_UNSUPPORTED_FILTER;
+    }
+    if (p->rotation_state != VA_ROTATION_NONE || p->mirror_state != VA_MIRROR_NONE || p->blend_state || p->num_additional_outputs) {
+        LOG("vpp: ctx=0x%x: rotation %u, mirror %u, blending %s, %u additional outputs: not implemented, refused",
+            (unsigned)id, p->rotation_state, p->mirror_state, p->blend_state ? "yes" : "no", p->num_additional_outputs);
+        return VA_STATUS_ERROR_UNIMPLEMENTED;
+    }
+    if (vpp_converts_colour(p)) {
+        LOG("vpp: ctx=0x%x: colour standard %d -> %d, range %u -> %u: colour conversion is not implemented, refused",
+            (unsigned)id, (int)p->surface_color_standard, (int)p->output_color_standard,
+            p->input_color_properties.color_range, p->output_color_properties.color_range);
+        return VA_STATUS_ERROR_UNIMPLEMENTED;
+    }
+    if (sid == tid) {
+        LOG("vpp: ctx=0x%x: surface 0x%x is both source and target: refused", (unsigned)id, (unsigned)sid);
+        return VA_STATUS_ERROR_INVALID_PARAMETER;
+    }
+    long long t0 = rk_now_us();
+    VAStatus st = vpp_settle(ctx, sid, true);
+    if (st == VA_STATUS_SUCCESS && vpp_settle(ctx, tid, false) == VA_STATUS_ERROR_INVALID_SURFACE)
+        st = VA_STATUS_ERROR_INVALID_SURFACE;    /* a target whose own decode failed can still be written */
+    RKSurface *src = surface_by_id(d, sid), *dst = surface_by_id(d, tid);
+    if (st == VA_STATUS_SUCCESS && (!src || !dst)) st = VA_STATUS_ERROR_INVALID_SURFACE;
+    VppSurf S = { 0 }, D = { 0 };
+    if (st == VA_STATUS_SUCCESS) st = vpp_surf_get(src, true, &S);
+    if (st == VA_STATUS_SUCCESS) st = vpp_surf_get(dst, false, &D);
+    if (st != VA_STATUS_SUCCESS) {
+        if (S.buf) mpp_buffer_put(S.buf);
+        LOG("vpp: ctx=0x%x: surface 0x%x -> 0x%x: %s (status 0x%x)", (unsigned)id, (unsigned)sid, (unsigned)tid,
+            st == VA_STATUS_ERROR_DECODING_ERROR ? "the source holds no decoded picture" : "a surface is missing or unusable", (unsigned)st);
+        return st;
+    }
+
+    /* NULL = the whole picture, on either side */
+    RkVppRect sr = { 0, 0, S.im.width, S.im.height }, dr = { 0, 0, D.im.width, D.im.height };
+    if (p->surface_region) { VARectangle r = *p->surface_region; sr = (RkVppRect){ r.x, r.y, r.width, r.height }; }
+    if (p->output_region)  { VARectangle r = *p->output_region;  dr = (RkVppRect){ r.x, r.y, r.width, r.height }; }
+    if (!rk_vpp_rect_ok(&S.im, sr) || !rk_vpp_rect_ok(&D.im, dr)) {
+        LOG("vpp: ctx=0x%x: region %d,%d %dx%d of surface 0x%x (%dx%d) -> region %d,%d %dx%d of surface 0x%x (%dx%d): empty or outside the picture, refused",
+            (unsigned)id, sr.x, sr.y, sr.w, sr.h, (unsigned)sid, S.im.width, S.im.height,
+            dr.x, dr.y, dr.w, dr.h, (unsigned)tid, D.im.width, D.im.height);
+        st = VA_STATUS_ERROR_INVALID_PARAMETER;
+    } else {
+        bool synced = S.imported && S.fd >= 0 && vpp_read_begin(S.fd);
+        /* the target's GPU readers (see the notes above): bounded, and the write goes ahead either way */
+        bool busy = D.held && D.fd >= 0 && !dmabuf_idle_wait(D.fd, VPP_READER_MS);
+        /* Outside the output region: the background colour, for the first blit of a picture only (a later one adds
+           to what is there), and only if the colour is not transparent. */
+        bool whole = dr.x == 0 && dr.y == 0 && dr.w == D.im.width && dr.h == D.im.height;
+        bool fill  = v->layers == 0 && !whole && (p->output_background_color >> 24) != 0;
+        if (fill) {
+            uint8_t y, cb, cr;
+            rk_vpp_argb_to_yuv(p->output_background_color, vpp_background_bt601(p, D.im.height), &y, &cb, &cr);
+            rk_vpp_fill_outside(&D.im, dr, y, cb, cr);
+        }
+        if (!rk_vpp_blit(&S.im, sr, &D.im, dr)) st = VA_STATUS_ERROR_ALLOCATION_FAILED;
+        if (D.imported) import_cpu_access(D.fd, false);      /* the client's dma-buf: CPU writes done (no wait) */
+        if (synced) vpp_read_end(S.fd);
+        LOG("vpp: ctx=0x%x surface=0x%x %s %d,%d %dx%d -> surface=0x%x %s %d,%d %dx%d%s us=%lld%s%s",
+            (unsigned)id, (unsigned)sid, S.im.ten ? "P010" : "NV12", sr.x, sr.y, sr.w, sr.h,
+            (unsigned)tid, D.im.ten ? "P010" : "NV12", dr.x, dr.y, dr.w, dr.h, fill ? " +background" : "",
+            rk_now_us() - t0, busy ? " (target still read by the GPU after the wait: written anyway)" : "",
+            st != VA_STATUS_SUCCESS ? " FAILED: out of memory" : "");
+    }
+    mpp_buffer_put(S.buf);
+    mpp_buffer_put(D.buf);
+    return st;
+}
+
+/* vaRenderPicture on a video processing context: every buffer is a pipeline, run at once and in order. */
+static VAStatus vpp_render(VADriverContextP ctx, RKVpp *v, VAContextID id, VABufferID *buffers, int n) {
+    RKDriver *d = drv_from_ctx(ctx);
+    if (v->target == VA_INVALID_SURFACE) {
+        LOG("RenderPicture: vpp ctx=0x%x outside vaBeginPicture/vaEndPicture", (unsigned)id);
+        return VA_STATUS_ERROR_OPERATION_FAILED;
+    }
+    for (int i = 0; i < n; i++) {
+        RKBuffer *b = buffer_by_id(d, buffers[i]);
+        if (!b || !b->data) return VA_STATUS_ERROR_INVALID_BUFFER;
+        if (b->type != VAProcPipelineParameterBufferType) {
+            LOG("RenderPicture: vpp ctx=0x%x: buffer type %d is not a pipeline parameter buffer: refused", (unsigned)id, (int)b->type);
+            return VA_STATUS_ERROR_UNSUPPORTED_BUFFERTYPE;
+        }
+        /* a copy: the client may rewrite its buffer, and a shorter one (an older struct) reads as zeros beyond its end */
+        VAProcPipelineParameterBuffer p;
+        size_t have = (size_t)b->size * b->num_elements;
+        memset(&p, 0, sizeof p);
+        memcpy(&p, b->data, have < sizeof p ? have : sizeof p);
+        VAStatus st = vpp_blit(ctx, v, id, &p);
+        if (st != VA_STATUS_SUCCESS) return st;
+        v->layers++;
+    }
+    return VA_STATUS_SUCCESS;
+}
+
+static VAStatus vpp_end(RKVpp *v, VAContextID id) {
+    if (v->target == VA_INVALID_SURFACE) {
+        LOG("EndPicture: vpp ctx=0x%x without vaBeginPicture", (unsigned)id);
+        return VA_STATUS_ERROR_OPERATION_FAILED;
+    }
+    LOG("EndPicture: vpp ctx=0x%x surface=0x%x: %u blit(s), done", (unsigned)id, (unsigned)v->target, v->layers);
+    v->target = VA_INVALID_SURFACE;
+    v->layers = 0;
+    return VA_STATUS_SUCCESS;
+}
+
+/* The capability queries (libva's vtable_vpp; installed only where the entrypoint is offered).  Chromium asks none
+   of them; GStreamer's va plugin and FFmpeg's VPP filters ask all three before they use a context. */
+static VAStatus rk_QueryVideoProcFilters(VADriverContextP ctx, VAContextID context,
+                                         VAProcFilterType *filters, unsigned int *num_filters) {
+    (void)filters;
+    if (!vpp_by_id(drv_from_ctx(ctx), context)) return VA_STATUS_ERROR_INVALID_CONTEXT;
+    if (!num_filters) return VA_STATUS_ERROR_INVALID_PARAMETER;
+    *num_filters = 0;                            /* no deinterlacing, denoising, sharpening or colour balance */
+    return VA_STATUS_SUCCESS;
+}
+
+static VAStatus rk_QueryVideoProcFilterCaps(VADriverContextP ctx, VAContextID context, VAProcFilterType type,
+                                            void *filter_caps, unsigned int *num_filter_caps) {
+    (void)filter_caps;
+    if (!vpp_by_id(drv_from_ctx(ctx), context)) return VA_STATUS_ERROR_INVALID_CONTEXT;
+    if (num_filter_caps) *num_filter_caps = 0;
+    LOG("QueryVideoProcFilterCaps: filter type %d: there are no filters", (int)type);
+    return VA_STATUS_ERROR_UNSUPPORTED_FILTER;
+}
+
+static VAStatus rk_QueryVideoProcPipelineCaps(VADriverContextP ctx, VAContextID context, VABufferID *filters,
+                                              unsigned int num_filters, VAProcPipelineCaps *caps) {
+    (void)filters;
+    if (!vpp_by_id(drv_from_ctx(ctx), context)) return VA_STATUS_ERROR_INVALID_CONTEXT;
+    if (!caps) return VA_STATUS_ERROR_INVALID_PARAMETER;
+    if (num_filters) return VA_STATUS_ERROR_UNSUPPORTED_FILTER;
+    /* The colour standards are labels a pipeline may carry on both sides: samples are copied as they are, and a
+       pipeline that names two different ones is refused (vpp_converts_colour). */
+    static VAProcColorStandardType standards[] = { VAProcColorStandardBT601, VAProcColorStandardBT709, VAProcColorStandardBT2020 };
+    static uint32_t formats[] = { VA_FOURCC_NV12, VA_FOURCC_P010 };
+    uint32_t nfmt = hide_10bit() ? 1 : 2;        /* RKVA_HIDE_10BIT: no P010, as in the surface attributes */
+    memset(caps, 0, sizeof *caps);               /* no references, no blending, no mirroring, no additional outputs */
+    caps->input_color_standards      = standards;
+    caps->num_input_color_standards  = sizeof standards / sizeof standards[0];
+    caps->output_color_standards     = standards;
+    caps->num_output_color_standards = sizeof standards / sizeof standards[0];
+    caps->rotation_flags             = 1u << VA_ROTATION_NONE;
+    caps->input_pixel_format         = formats;
+    caps->num_input_pixel_formats    = nfmt;
+    caps->output_pixel_format        = formats;
+    caps->num_output_pixel_formats   = nfmt;
+    caps->max_input_width  = caps->max_output_width  = 7680;   /* the surface limits (rk_QuerySurfaceAttrs) */
+    caps->max_input_height = caps->max_output_height = 4320;
+    caps->min_input_width  = caps->min_output_width  = 16;
+    caps->min_input_height = caps->min_output_height = 16;
+    return VA_STATUS_SUCCESS;
 }
 
 static VAStatus rk_QuerySurfaceStatus(VADriverContextP ctx,
@@ -4495,6 +4923,10 @@ VAStatus __vaDriverInit_1_20(VADriverContextP ctx)  /* NOLINT */
     log_init();
     LOG("__vaDriverInit_1_20: entry");
     h264_client_adds_qp_bd_offset();   /* decide now: Chromium loads the driver before its GPU sandbox closes /proc */
+    vpp_client_detect();               /* the same, for the video processing entrypoint (vpp_offered) */
+    LOG("vpp: video processing %s (RKVA_VPP %s, client %s)", vpp_offered() ? "offered" : "not offered",
+        vpp_mode() == 2 ? "on for every client" : vpp_mode() == 0 ? "off" : "unset or auto",
+        g_vpp_client == 1 ? "recognised as Chromium" : g_vpp_client == 0 ? "not Chromium" : "unknown: its command line cannot be read");
     RKDriver *d = calloc(1, sizeof(*d));
     if (!d) return VA_STATUS_ERROR_ALLOCATION_FAILED;
     ctx->pDriverData = d;
@@ -4575,6 +5007,14 @@ VAStatus __vaDriverInit_1_20(VADriverContextP ctx)  /* NOLINT */
     v->vaSyncSurface2             = rk_SyncSurface2;
     v->vaSyncBuffer               = rk_SyncBuffer;
     v->vaCopy                     = rk_Copy;
+    /* the capability queries of the video processing entrypoint, for the clients that are offered it; libva answers
+       "unimplemented" for the others, as it did before the entrypoint existed */
+    if (ctx->vtable_vpp && vpp_offered()) {
+        ctx->vtable_vpp->version                      = VA_DRIVER_VTABLE_VPP_VERSION;
+        ctx->vtable_vpp->vaQueryVideoProcFilters      = rk_QueryVideoProcFilters;
+        ctx->vtable_vpp->vaQueryVideoProcFilterCaps   = rk_QueryVideoProcFilterCaps;
+        ctx->vtable_vpp->vaQueryVideoProcPipelineCaps = rk_QueryVideoProcPipelineCaps;
+    }
 
     LOG("driver init OK — Rockchip RK3588 MPP");
     return VA_STATUS_SUCCESS;
