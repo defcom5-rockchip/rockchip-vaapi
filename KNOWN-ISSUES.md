@@ -596,11 +596,15 @@ Three things were wrong, none of them in the hardware:
   before; MPP accepted our per-picture packets either way).
 
 What this means for players: interlaced H.264 (DVB/ATSC recordings, DVD/Blu-ray remuxes) now decodes in hardware and comes
-out **weaved**, as every other VA-API driver delivers it; the player has to deinterlace. This driver has no VA-API
-video-processing (VPP) entry points, so the `vaapi` deinterlace filters of mpv, ffmpeg and GStreamer are not available.
+out **weaved**, as every other VA-API driver delivers it; the player has to deinterlace. This driver has no
+deinterlacing filter, so the `vaapi` deinterlace filters of mpv, ffmpeg and GStreamer are not available. (The video
+processing entrypoint written after 5.0.0 for Chromium 160, KI-25, is a scaled copy with no filters, and is offered to
+Chromium only.)
 mpv 0.41 does not deinterlace by default; with `--deinterlace=yes` (or `auto`) it tries `vavpp`, logs that it failed, and
 falls back to downloading the frame and running `bwdif` in software, which works at a copy per frame (`hwdec=vaapi-copy`
-avoids the detour). Chromium and Chrome never reach the driver with interlaced H.264: their own decoder refuses it and
+avoids the detour). Do not set `RKVA_VPP=1` for mpv: by mpv's code (`vf_vavpp.c` and `f_auto_filters.c`, 0.41; not
+tried) `vavpp` then starts, finds no deinterlacing filter, and passes interlaced frames through as they are, with no
+fall-back to `bwdif`. Chromium and Chrome never reach the driver with interlaced H.264: their own decoder refuses it and
 they decode in software, as before. Firefox should decode it in hardware now and show it weaved, as it showed the software
 decode before (not measured).
 
@@ -768,6 +772,89 @@ asks), run
 and reload (one console line). Or wait 30 days. Heavy drops are likely to set the cap again; we saw it set during
 such a session. The keys' meaning ("1" = AV1, "p60" = 60 fps, 2159 =
 below 2160p) is read from their values, not from YouTube's code.
+
+---
+
+## KI-25: Chrome/Chromium 160 and newer need VA-API video processing to decode in hardware at all — fix written, NOT yet verified on hardware
+
+**Status:** v5.0.0 and every earlier version are affected, by Chromium's code (not yet seen on a board: no Chrome 160
+has run against this driver) · a fix is in this source tree since 2026-12-06, checked without hardware only · found
+2026-12-03 in Chromium's source
+
+**What changed in Chromium:** from version 160 on, `VaapiVideoDecoder` clears every surface before the first picture
+is decoded into it (commit `d9e60b9bd88`, "media/gpu/vaapi: Clear newly allocated decode VASurfaces via VPP", first in
+160.0.8185.0; read here at tag 161.0.8205.1). `ClearVASurfaceWithVpp` makes a video processing context
+(`VAProfileNone`, `VAEntrypointVideoProc`), fills a 16x16 NV12 surface with zeros through `vaDeriveImage`, and blits
+it over the whole of every surface it allocates for its frame pool and every pooled buffer it imports again after a
+decoder is re-created (KI-23's path), each followed by `vaSyncSurface`. There is no switch for it, and the only driver
+excused is Chromium's own fake driver for tests. Chrome 160 is in the beta channel (the change is in its builds from
+160.0.8195.6 on) and its stable release is planned for 2027-01-05 (Chromium's release schedule, read 2026-12-06).
+
+**With a driver that has no video processing entrypoint** (5.0.0 and earlier), by that code: the context cannot be
+made, the clear fails at the first surface, and the hardware decoder fails with it: the frame is not created
+(allocation), or the decoder goes to its failed state with "Failed to clear VASurface with VPP" (import). Chromium's
+answer to a failed hardware decoder is its software decoder; what a user sees has not been observed here. Every codec
+is affected, not only AV1. Chrome and Chromium up to 159, Firefox, mpv, FFmpeg and GStreamer do not make this call and
+are not affected.
+
+**Fix:** the driver has that entrypoint. A video processing context copies a rectangle of one surface, scaled
+(nearest neighbour), into a rectangle of another: NV12 and P010 in any pairing, on the CPU, finished when
+`vaRenderPicture` returns. It is what Chromium's clear needs and no more:
+- No deinterlacing or any other filter, no colour conversion, rotation, mirroring or blending. A pipeline that asks
+  for one is refused with an error and the target is left alone; it is never run with the request dropped. The three
+  capability queries say the same (no filters; NV12 and P010; 16x16 to the largest surface the driver creates).
+- A context is not a decoder: it takes none of the eight decoder slots (there are 32 of its own), has no MPP instance
+  and no thread.
+- A cleared surface keeps its decode state, so a decoder that then gets it is treated exactly as before: the surface
+  still counts as exported before its first decode, which is what the AV1 start window, pacing and write fence go by
+  (KI-16).
+- A buffer the client holds (exported before decoding, or imported) may still be read by the GPU: the write waits for
+  those readers for at most 100 ms and then goes ahead, and says so in the log.
+
+**Who is offered it:** only Chromium, unless `RKVA_VPP` says otherwise. The driver looks at its process's command line
+when it is loaded, as it does for KI-17: `--type=gpu-process` (the GPU process) or `--utility-sub-type=media.mojom.`
+(the out-of-process video decoder) is Chromium; a process whose command line cannot be read is offered the entrypoint
+too. Everybody else gets the menu of 5.0.0, and libva answers the capability queries as before. `RKVA_VPP=1` (`on`,
+`yes`) offers it to every client, `RKVA_VPP=0` (`off`, `no`) to none. The reason for the gate is mpv (KI-20): with the
+entrypoint present and no deinterlacing filter behind it, mpv's `--deinterlace` would stop working instead of falling
+back to software. A Chromium that runs its GPU code inside the browser process (`--in-process-gpu`, `--single-process`)
+is not recognised: start it with `RKVA_VPP=1`. The decision is written to the driver's log when it is loaded
+("vpp: video processing offered ..."), and every blit is logged with its time.
+
+**Checked without hardware (2026-12-06):**
+- `tests/vpp-blit-test.c`, the pixel code alone: 4,178 checks (scaling up and down, both depths in every pairing,
+  regions, the background colour, nothing written outside the target rectangle or the buffer, no target read back).
+- The driver's own sources built into one program with stand-ins for MPP, RGA and libva (buffers in ordinary memory, no
+  video or GPU device), under AddressSanitizer and UBSan: `tests/va-vpp.c` passes. It makes Chromium's calls in Chromium's
+  order on both paths (allocate, export, clear; destroy, import again, clear) at five sizes and both depths and checks
+  every byte of every buffer; then blits, the refusals, the queries, 32 contexts at once, two threads, and the count
+  of open descriptors.
+- The same program against the 5.0.0 sources fails at "VAProfileNone is not listed", and its `--expect-absent` mode
+  passes there: a client that is not offered the entrypoint sees the menu 5.0.0 gave it.
+- The `RKVA_VPP` rule in that program: unset and `auto` offer the entrypoint to a command line with
+  `--type=gpu-process` and to a process that cannot open `/proc`, and to no other; `1` to every client; `0` to none;
+  any other value is logged and treated as unset.
+- Deliberately broken code fails the checks. Of 21 broken copies of the driver (a wrong chroma offset, a filter or a
+  rotation accepted, a region ignored, a leaked buffer reference, the entrypoint offered to every client, and so on)
+  20 fail `tests/va-vpp.c`; the other one loosens a row limit that the import check already enforces, so no VA call
+  reaches it. 16 broken copies of `src/vpp.c`, that limit among them and two that only read their target back, each
+  fail `tests/vpp-blit-test.c`.
+
+**Not checked: everything that needs the hardware or a browser.**
+- A Chrome or Chromium of version 160 or newer: that it decodes in hardware with this fix and in software with 5.0.0.
+  This is the check that counts.
+- Real libva, and whether the driver recognises a real Chromium when it is loaded (the log line above shows it).
+- Decoding into cleared surfaces: `tests/va-vpp.sh` runs `tests/va-import-surfaces.sh` with the clear in its pool
+  stage, on the board.
+- A blit whose source or target is still being decoded or holds a zero-copy frame, and the wait for GPU readers:
+  nothing in the checks above decodes or uses a GPU.
+- What the clears cost at a playback start and at a YouTube quality step (about 25 surfaces each). The pixel code is
+  written for the uncached memory surface buffers are in (it never reads its target back), from reading MPP's
+  allocator; no clear has been timed on a board.
+- Chrome up to 159, Firefox and mpv (with and without `--deinterlace`) behaving as with 5.0.0.
+
+**On 5.0.0 with Chrome or Chromium 160 or newer:** there is no setting that helps. Firefox decodes in hardware as
+before; so does a Chrome or Chromium up to 159.
 
 ## Reporting
 
