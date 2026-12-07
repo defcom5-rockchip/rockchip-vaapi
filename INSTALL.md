@@ -38,18 +38,24 @@ From 5.0.0 the driver puts a write fence on the buffers Chrome and Chromium deco
 each picture instead of showing a band of the previous one in demanding scenes (KNOWN-ISSUES KI-16; measured in
 Chrome, Chromium takes the same path but was not run). The fence comes
 from the kernel's `vgem` module, which has to be loaded before the browser starts (Chromium's GPU sandbox lists the
-render nodes when it starts):
+render nodes when it starts).
+
+On the Plaid Pi images up to Plaid Pi Plus 7.5 the kernel has no `vgem`, and the line below answers "Module vgem not
+found". The module for Plaid Pi Plus 7.5 is `vgem-plaid-pi-plus-7.5.zip` on the [5.0.0 release page](https://github.com/defcom5-rockchip/rockchip-vaapi/releases/tag/v5.0.0), with the
+steps in [issue #2](https://github.com/defcom5-rockchip/rockchip-vaapi/issues/2#issuecomment-7494384568); install that first.
 
 ```bash
 sudo modprobe vgem && echo vgem | sudo tee /etc/modules-load.d/vgem.conf   # load it now and at every boot
-lsmod | grep -w vgem                                                     # check; then restart the browser
+lsmod | grep '^vgem '                                                    # one line: loaded; then restart the browser
 ```
 
-If `modprobe` answers "Module vgem not found", the kernel was built without `CONFIG_DRM_VGEM` (Armbian's 6.1 vendor
-kernel for RK3588 is one). Build the module from that kernel's source (`CONFIG_DRM_VGEM=m`) or use a kernel that has
-it. Without `vgem` the driver works as 4.5.0 did, band flicker included; with `RK_VAAPI_LOG` set, its log says
-`no vgem render node`. Firefox, mpv and FFmpeg wait for their pictures and do not need it. `RKVA_FENCE=off` turns the
-fence off.
+If `modprobe` answers "Module vgem not found", the driver itself is installed correctly: the kernel has no `vgem`
+module (it was built without `CONFIG_DRM_VGEM`). Armbian's 6.1 vendor kernel for RK3588 is one such kernel, and so is
+the kernel of every Plaid Pi image up to Plaid Pi Plus 7.5, which is built from it. Version 8 of the image is planned
+with `vgem` in its kernel, loaded at boot on its Mesa Panthor desktop. On another kernel, build the module from that
+kernel's source (`CONFIG_DRM_VGEM=m`) or use a kernel that has it. Without `vgem` the driver leaves the fence off and
+works as 4.5.0 did, band flicker included; with `RK_VAAPI_LOG` set, its log says `no vgem render node`. Firefox, mpv
+and FFmpeg wait for their pictures and do not need it. `RKVA_FENCE=off` turns the fence off.
 
 ## Option A: Install from Debian package (recommended)
 
