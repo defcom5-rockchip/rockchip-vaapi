@@ -269,6 +269,144 @@ client dma-bufs, re-create a decoder of another codec over the same buffers, the
 own exports, the crop and depth guards, reads without a sync, teardown with pictures pending, the refusals with a
 count of open descriptors). AV1 is not in the automated test; the YouTube VP9 to AV1 switch in Chromium is its check.
 
+### Zero-copy has to be earned (KI-26)
+
+With zero-copy an exported handle is MPP's buffer of **one** picture, not the surface's storage: when the client
+renders into the surface again the driver releases the frame, and MPP decodes whatever comes next into that buffer.
+`vaExportSurfaceHandle` promises a handle to the *surface*, so this is right only for a client that takes a new
+handle for every picture it shows. What clients do, read from their sources (2026-12-13):
+
+| Client | Export | Its own `vaSyncSurface` | Zero-copy |
+|---|---|---|---|
+| Firefox 157 (`FFmpegVideoDecoder::GetVAAPISurfaceDescriptor`) | every frame the decoder puts out | right after the export | yes |
+| mpv 0.42 `hwdec_vaapi` (`mapper_map`; `vo=gpu`, `gpu-next`) | every frame it renders | right after the export | yes |
+| FFmpeg `vaapi_map_to_drm_esh` (a hwmap to DRM PRIME) | every frame mapped | before the export | earns it, but each frame is copied at the sync, as in 5.0.0 (`surface_zc_materialize`) |
+| VLC 4 (`tc_vaegl_update`) | every new picture | before the export | the same |
+| mpv 0.42 `vo_dmabuf_wayland` | only while its list holds fewer than 15 `wl_buffer`s (`WL_BUFFERS_WANTED`), then one per surface it has none for; all destroyed at a seek or loop (`VOCTRL_RESET`) and at a reconfiguration (`reconfig()`). On the board: 42 exports for three reconfigurations | never by itself. But mpv's `screenshot` of a hardware frame is FFmpeg's download: `vaSyncSurface`, then `vaDeriveImage`, on the surface on screen | must never get it |
+| FFmpeg `vaapi_map_frame` (hwdownload, mpv `vaapi-copy`) | never | every frame, then `vaDeriveImage`/`vaGetImage` | never |
+| Chromium 160 (`ExportVASurfaceAsNativePixmapDmaBufUnwrapped`), GStreamer `va` | once per surface, when the pool is made (Chromium syncs first; GStreamer syncs only when a buffer is mapped for the CPU) | — | never |
+
+Not looked at: Kodi. No client was found that exports for every picture and never syncs; one would stay on the copy.
+
+Up to 5.0.0 a decoder went zero-copy as soon as one surface was exported a second time after a new decode. The first
+15 pictures of `vo_dmabuf_wayland` do that (its surfaces come round again before it holds 15 handles), and the
+`wl_buffer`s it made from then on named MPP buffers: pictures out of order (KI-26). A handle that has been handed out
+cannot be repaired, so for a client that keeps handles zero-copy must never come on, not even for a while.
+
+**The evidence** (`zc_track`, `zc_evidence_locked`, `zc_verdict_locked`; the picture's number and what was done
+with it in `RKSurface.zc_num`, `zc_ev`):
+
+- The pictures a client is expected to show are numbered in decoding order where they enter the decode queue. Left
+  out: hidden VP9 and AV1 pictures (a client shows them, if at all, without another decode), the second field of an
+  H.264 pair, and a hidden VP8 frame where the client sends the frame with its tag (Chromium: the slice parameters'
+  `slice_data_offset` is 3 or 10; FFmpeg cuts the header off, VA-API's VP8 parameters do not carry the bit, and
+  such a frame counts as shown; so today this reading serves no client that gets zero-copy, since Chromium never
+  earns it). With AV1 film grain the picture is the one on the display surface.
+- A numbered picture is **taken** when the client has called both `vaExportSurfaceHandle` and `vaSyncSurface` on
+  its surface, in either order, after its `vaEndPicture` and before the surface is rendered into again. The wait
+  inside `vaExportSurfaceHandle` is the driver's own and is no evidence. `va.h` on the export: "This does not
+  perform any synchronisation. If the contents of the surface will be read, vaSyncSurface() must be called before
+  doing so." A client that takes a new handle per picture and follows that does both, every time; a client that
+  keeps handles exports only when it has none, and mpv's VO never syncs.
+- A picture read through an image (`vaDeriveImage`, `vaGetImage`; `zc_image_locked`, `ZC_EV_IMAGE`) is never taken:
+  it reached the client through the surface's own buffer. If it had been taken already, it costs a proof, like a
+  missed one. This is for the sync that is not the VO's: with mpv's `screenshot each-frame`, FFmpeg's download
+  synced every surface `vo_dmabuf_wayland` had exported, and four reconfigurations then earned that VO zero-copy
+  (second review; reproduced on the driver code against a stand-in for MPP). A client that takes a handle per
+  picture and makes a screenshot now and then pays one proof for each, which a full credit covers.
+- It is **missed** when the surface is rendered into again (`vaBeginPicture`, the film-grain display surface) or
+  destroyed first, or when 64 later pictures (`ZC_WINDOW`) were numbered first.
+- Verdicts are counted in picture order: a picture that was taken waits (a bit in `zc_seen`) until every earlier
+  picture has its verdict. So the count follows decoding order whatever order the client shows its pictures in, and
+  a picture parked in a surface that is never used again cannot hide: it ages out as missed.
+
+**The rule** (`zc_count_locked`, `zc_miss_locked`; state in `RKContext.zc_*` under `RKDriver.zc_lock`): a credit.
++1 for each picture taken, up to `ZC_CREDIT_CAP` = 4 proofs; minus one proof for each picture missed, not below 0.
+A proof is `ZC_PROOF + zc_nsurf` = 32 + S pictures (S = surfaces the decoder has put numbered pictures into).
+Zero-copy is on while the credit is at least one proof. From nothing that takes a proof's worth of pictures in a
+row; a client with two proofs or more keeps zero-copy through a picture it decodes and does not show, and three
+missed in a row are absorbed from a full credit. It is switched on only for a decoder whose frames can be kept
+(8-bit, stride a multiple of 64: `RKContext.zc_fit`), so a 10-bit decoder's log never says "zero-copy on".
+
+**Why both.** The sync, with the rule for images, separates every client in the table: `vo_dmabuf_wayland` takes
+no picture, with or without screenshots, and its credit stays 0 or next to it. The count is for a client that keeps
+handles and nevertheless gets the pictures it exports synced without an image being read; none is known. Take such
+a client, keeping a handle per surface once it holds F = 15 and forgetting them all at a reset.
+
+1. Between two resets it takes at most F + S − 1 pictures: F until it holds F handles, then one for each surface it
+   holds no handle for, and at least one surface has one by then.
+2. If the reset is a seek, mpv has at least one decoded picture it has not shown (`get_req_frames()` in
+   `player/video.c` wants two decoded frames before it queues one), and that picture is never exported: a missed
+   verdict that lies, in decoding order, between the pictures shown before the seek and those shown after it.
+3. Pictures decoded after that dropped one and still shown before the seek precede it in display order: B pictures
+   of its group. No encoder in use puts more than 16 between two anchors (x264 and x265 stop at 16).
+
+So between two missed pictures it takes at most 16 + (F + S − 1) = 30 + S, two short of a proof, and each missed
+picture takes a credit below one proof back to 0: its credit never reaches a proof. (In a state-machine model, seek
+distances 1–200 and several pool shapes: never above 15.)
+
+**What that leaves open.**
+
+- **A client that keeps handles and syncs what it exports, without reading an image.** Point 2 needs a seek. A
+  reconfiguration of the VO (mpv: aspect override, rotation, crop) forgets the handles and drops nothing, and so
+  does a loop at the end of a file. Such a client, resetting that way more often than every 32 + S pictures, takes
+  every picture, earns zero-copy and is then shown wrong pictures through the handles it took while it was on.
+  This is how the first version of this fix failed with the real `vo_dmabuf_wayland` (it counted exports alone;
+  four presses of the aspect key a dozen pictures apart were enough), and how the second failed with that VO plus
+  `screenshot each-frame` (the screenshot's sync). The sync and the image rule close both; for a client whose
+  kept pictures are synced by a plain `vaSyncSurface` and nothing else, the driver has nothing left to tell it by.
+  No such client is known.
+- A client that takes every picture for a proof's worth of pictures and then changes its habit is not covered
+  either. The credit even delays the switch back to copying, to its fourth missed picture; the handles it took are
+  wrong from its first kept one in any case.
+- A client that keeps handles and syncs every picture it shows, as `va.h` asks, gives itself away after its first
+  fill: its kept pictures are "synced but not exported", which no client that takes a handle per picture ever
+  produces. The driver counts those as missed like any other and does nothing more with the sign.
+- A client whose exports trail its decoding by 64 pictures or more never gets zero-copy (every picture ages out).
+- A client that exports per picture and never syncs never gets it.
+
+**What it costs.** The first 32 + S pictures of every decoder are copied. After that a picture decoded and not
+shown — a frame `gpu-next` drops, the pictures before an H.264 recovery point, a screenshot — costs one proof of
+credit, which a client with a full credit does not notice. A seek costs more. mpv drops the frames it had decoded
+ahead. Firefox decodes from the key frame to the seek target and drops every frame before the target without
+exporting it (`MaybeDropFrame` in `FFmpegVideoDecoder.cpp`, current mozilla-central): each is a missed picture, so
+four or more of them empty the credit and the first 32 + S pictures after a seek are copied again. Share of pictures decoded with zero-copy on,
+for random drops and S = 7 (model): 0.5 % dropped, all; 1 %, all; 2 %, 0.90; 5 %, 0.20; 10 %, 0.02. With "off at the
+first missed picture", which the first version had: 0.82, 0.68, 0.45, 0.13, 0.02.
+
+**Switching.** On: pictures decoded from then on are held instead of copied; a handle the client took earlier names
+the surface's own buffer, which keeps its old picture. Off: frames already held stay held until their surface is
+rendered into again, so a handle exported for them stays valid; later pictures are copied. Neither direction touches
+a buffer a handle names.
+
+**Log lines** (`RK_VAAPI_LOG`):
+
+- `zero-copy: context 0x…: credit C of N needed (S surfaces), every picture exported and synced: zero-copy on`.
+  C is at least N and often a little more: pictures that were held back by an earlier one are counted together
+  (on the board: `credit 47 of 43 needed (11 surfaces)`).
+- `zero-copy: context 0x…: picture N (surface 0x…) was exported but not synced before its surface was rendered into
+  again: credit A -> B of N needed, pictures are copied` — also `synced but not exported`, `neither exported nor
+  synced`, `read through an image of the surface`, `exported and synced, but then read through an image of the
+  surface (vaDeriveImage or vaGetImage)`; `before its surface was destroyed`, `while 64 later pictures were
+  decoded`; and at the end `zero-copy stays on` or `zero-copy off`. A decoder's first missed picture is always logged, later ones only when zero-copy
+  was on or credit was lost, so a client that takes nothing gives one line, not one per picture.
+- With `vo_dmabuf_wayland`: one line for the first missed picture (on the board: `picture 4 … was neither exported
+  nor synced … credit 0 -> 0 of 41 needed, pictures are copied`), and never `zero-copy on`.
+
+Checks: `tests/va-kept-handles.c` / `.sh` (on the board, or on a PC against a stand-in for MPP), stage by stage in
+its header: the `vo_dmabuf_wayland` pattern with seeks, with reconfigurations and with a screenshot of every
+picture, clients that keep handles and sync (the pictures they export, or every picture they show), clients that
+export per picture with the sync after, before or never, dropped pictures and earning zero-copy back, a picture
+parked in an unused surface, a surface destroyed unexported, an occasional screenshot, hidden VP9 and VP8 frames,
+and a surface re-used for a hidden picture.
+
+On hardware (2026-12-13, the second version of this code, 4K60 HEVC barcode clip): mpv `--vo=dmabuf-wayland` with
+four aspect-override changes, 361 pictures in order, none of 900 pictures zero-copy; `--vo=gpu-next` in order,
+774 of 846 pictures zero-copy; a patched mpv that exports and syncs every drawn frame, with aspect changes, in
+order, 829 of 900. The rule for images and the stages added with it have run against the stand-in only.
+`tests/va-import-surfaces.c`, stage "no sync", turns zero-copy on (40 pictures synced and exported) before it reads
+an imported surface without a sync.
+
 ---
 
 ## Memory model and the CMA constraint (4K)
@@ -321,7 +459,8 @@ copies MPP's decoded pixels into it using MPP's *real* hor/ver strides
 MPP frame immediately. This avoids two earlier bugs:
 
 **Since 3.5.0 (8-bit zero-copy):** for a client that exports each surface again after
-decoding into it (Firefox, mpv `hwdec=vaapi`), an 8-bit NV12 frame whose MPP stride is
+decoding into it (Firefox, mpv `hwdec=vaapi` under `vo=gpu`/`gpu-next`; how the driver
+tells is "Zero-copy has to be earned" below), an 8-bit NV12 frame whose MPP stride is
 64-aligned is *not* copied: the surface keeps the MppFrame (`zc_frame`) and
 ExportSurfaceHandle hands out MPP's buffer with MPP's strides. That is safe now
 because the driver holds a reference on the frame until the client renders into the
