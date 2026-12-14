@@ -26,8 +26,10 @@
  *               the picture when the profile names the depth, vaSyncSurface must report an error when it does not
  *               (the context is then opened with the wrong VP9 profile on purpose), and the surface must go on
  *               describing itself as it was created
- *   no sync     a surface exported again after a second decode (which turns the driver's zero-copy on), then another
- *               imported surface read without vaSyncSurface: the picture must be in the client's buffer
+ *   no sync     one surface synced and exported after each of 40 decodes into it (which turns the driver's
+ *               zero-copy on: it wants 32 pictures in a row, plus one per surface, each exported and synced by the
+ *               client), then another imported surface read without vaSyncSurface: the picture must be in the
+ *               client's buffer
  *   pending     decoder and surfaces destroyed while pictures are still being decoded
  *   id reuse    a finished surface kept past its decoder and used while the next decoder, which gets the same context
  *               id, exists
@@ -748,9 +750,10 @@ static void run_guards(VADisplay dpy, const Clip *a) {
 }
 
 /* Things a client does with imported surfaces besides decoding into them and syncing:
-     no sync     export a surface twice after two decodes (what turns the driver's zero-copy on for the decoder), then
-                 decode into another imported surface and read its buffer without vaSyncSurface: the picture must
-                 have been copied into the client's buffer, not kept in the decoder's
+     no sync     sync and export a surface after each of 40 decodes into it (what turns the driver's zero-copy on
+                 for the decoder: ZC_PROOF + 1 = 33 pictures in a row, each exported and synced; two exports were
+                 enough up to 5.0.0), then decode into another imported surface and read its buffer without
+                 vaSyncSurface: the picture must have been copied into the client's buffer, not kept in the decoder's
      pending     destroy the decoder and the surfaces while pictures are still being decoded
      id reuse    keep a surface with a finished picture past its decoder, create the next decoder (which gets the same
                  context id back from this driver), and use the old surface */
@@ -766,19 +769,19 @@ static void run_lifetime(VADisplay dpy, const Clip *a) {
 #define IMPORT3(count) do { for (ns = 0; ns < (count); ns++) { fill_extbuf(&e, &fd1, &b[ns], 1, w, h, ten); \
         if ((st = import_extbuf(dpy, &e, w, h, ten, &sid[ns], 1)) != VA_STATUS_SUCCESS) break; } } while (0)
 
-    printf("== no sync: imported surfaces, one exported again after a second decode, the next read without vaSyncSurface\n");
+    printf("== no sync: imported surfaces, one synced and exported after each of 40 decodes, the next read without vaSyncSurface\n");
     IMPORT3(3);
     if (ns < 3) FAIL("import: %s", vaErrorStr(st));
     else if (ctx_open(dpy, clip_profile(a), w, h, sid, 3, &cfg, &ctx)) FAIL("no decoder");
     else {
         bool ok = true;
-        for (int i = 0; i < 2 && ok; i++) {               /* pictures 0 and 1 both into surface 0, each synced and exported */
-            st = decode_one(dpy, ctx, a, i, sid[0]);
+        for (int i = 0; i < 40 && ok; i++) {              /* pictures 0, 1, 0, 1, ... all into surface 0, each synced and exported */
+            st = decode_one(dpy, ctx, a, i % 2, sid[0]);
             if (st == VA_STATUS_SUCCESS) st = vaSyncSurface(dpy, sid[0]);
             ok = st == VA_STATUS_SUCCESS && exports_buf(dpy, sid[0], &b[0]);
         }
         if (!ok) FAIL("decode, sync and export of surface 0 failed (%s)", vaErrorStr(st));
-        else if (buf_hash(&b[0], w, h, ten) != a->ref[1]) FAIL("surface 0's buffer does not hold the second picture decoded into it");
+        else if (buf_hash(&b[0], w, h, ten) != a->ref[1]) FAIL("surface 0's buffer does not hold the last picture decoded into it");
         else if ((st = decode_one(dpy, ctx, a, 2, sid[1])) != VA_STATUS_SUCCESS) FAIL("decode of the third picture: %s", vaErrorStr(st));
         else if (!wait_ready(dpy, sid[1])) FAIL("the third picture was not ready after three seconds");
         else {
