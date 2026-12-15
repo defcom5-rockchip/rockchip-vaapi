@@ -306,9 +306,16 @@ verified bit-exact against the previous CPU repack on 4K HDR10 content.
 At 3840x2160 the blit takes about 3.8 ms on one RGA3 core and removes about
 5 s of CPU time per 20 s of 4K60 playback from the decoding process.
 `RKVA_RGA_P010=0` forces the CPU repack for 10-bit. The 8-bit NV12 copy stays on the CPU by default (as in 2.1.5); `RKVA_RGA_COPY=1` enables it, `RKVA_RGA_COPY=0` turns every RGA copy off for A/B tests.
-Since 3.5.0 a client that exports each surface after decoding (Firefox, mpv `hwdec=vaapi`) gets 8-bit frames without
-any copy: the driver exports MPP's own buffer when its stride is 64-aligned and keeps it until the surface is reused
-(`RKVA_ZERO_COPY=0` turns this off). Chromium, vaapi-copy and ffmpeg's download path keep the copy.
+Since 3.5.0 a client that takes a new handle for each picture (Firefox, mpv `hwdec=vaapi` with `--vo=gpu` or
+`gpu-next`) gets 8-bit frames without any copy: the driver exports MPP's own buffer when its stride is 64-aligned and
+keeps it until the surface is reused (`RKVA_ZERO_COPY=0` turns this off). Chromium, vaapi-copy and ffmpeg's download
+path keep the copy. So does a client that keeps the handles it was given (mpv `--vo=dmabuf-wayland`): up to 5.0.0 it
+was taken for the first kind after its first few pictures and showed pictures out of order
+([KI-26](KNOWN-ISSUES.md)). After 5.0.0 zero-copy has to be earned: a picture counts when the client both exported
+and synced it (`vaExportSurfaceHandle` and `vaSyncSurface`, in either order) before reusing its surface, and did
+not read it through `vaDeriveImage` or `vaGetImage`; 32 such
+pictures in a row, plus one per surface, turn zero-copy on, and each picture that does not count takes as much off
+the credit again.
 `RKVA_SYNC_POLL=1` brings back the 1 ms polling vaSyncSurface of 3.0.0 instead of the per-decoder output thread
 (AV1 pacing, below, then polls too).
 AV1 pictures go to MPP from a per-decoder thread, so vaEndPicture returns before the picture is decoded. A client that
@@ -338,7 +345,7 @@ unless a value is listed.
 | `RK_VAAPI_LOG=file` | off | per-call log with timings; "deferred refresh available" shows the patched MPP is in use | any report |
 | `RKVA_HIDE_10BIT` | off | hide the 10-bit profiles | a client that cannot present P010 |
 | `RKVA_HIDE_AV1` | off | hide AV1 | an AV1 problem you want to route around |
-| `RKVA_ZERO_COPY=0` | on | 8-bit frames are copied into the surface instead of exporting MPP's buffer | a client that shows a stale 8-bit picture |
+| `RKVA_ZERO_COPY=0` | on for a client seen to export and sync every picture | 8-bit frames are always copied into the surface instead of exporting MPP's buffer; any other value is the default, there is no value that forces zero-copy | a client that shows a stale 8-bit picture, or pictures out of order (KI-26) |
 | `RKVA_SYNC_POLL=1` | off | the 1 ms polling vaSyncSurface of 3.0.0 instead of the output thread; also turns the write fence off | to compare with 3.0.0 |
 | `RKVA_PACE=n` (0–7) | 2 | AV1 pacing depth for clients that never wait on a picture; `0` = off | Chromium old-picture/green flashes |
 | `RKVA_PACE_START=n` (0–64, or `all`) | 25 | shown pictures a new decoder decodes before vaEndPicture returns; `all` = every picture | start/switch flicker vs dropped frames |

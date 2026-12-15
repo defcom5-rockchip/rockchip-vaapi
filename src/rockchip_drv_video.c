@@ -271,15 +271,29 @@ typedef struct {
        output queue, so vaSyncSurface waits on the surface's condition variable instead of polling MPP. */
     pthread_t       out_thread;
     bool            out_started, out_stop;
-    /* Zero-copy only for a client seen to re-export a surface after decoding into it again (Firefox, mpv export
-       every frame).  Chromium and GStreamer import each surface once, at pool creation, and Chromium never calls
-       vaSyncSurface per frame either: holding MPP's frame would leave them showing the surface's own, stale buffer. */
+    /* Zero-copy only while the client is seen to take a new handle for every picture it shows (Firefox; mpv's
+       hwdec_vaapi under vo=gpu and gpu-next): a handle is then MPP's buffer of that one picture.  Not every client
+       does.  mpv's vo_dmabuf_wayland keeps one wl_buffer per VASurfaceID and exports only until it holds 15 of them,
+       again after every seek or reconfiguration, and never calls vaSyncSurface; Chromium and GStreamer import each
+       surface once, at pool creation.  They show a surface's later pictures through the handle they have, so every
+       picture must be in the surface's own buffer.  Set and cleared with the evidence below (see "zero-copy
+       evidence"), read by assign_mpp_frame. */
     bool            zc_ok;
+    bool            zc_fit;         /* the decoder's last frame was one zero-copy can keep (8-bit NV12, 64-aligned
+                                       stride): written by assign_mpp_frame, read where zc_ok is set */
     bool            av1_defer;      /* MPP accepted the deferred-refresh commands on this decoder */
     uint8_t         rkva_token;     /* last hold token sent */
     unsigned        life;           /* unique per claim (g_ctx_life), 0 once cleared: a waiter that sees it change
                                        knows its decoder was destroyed */
-    int             zc_score;       /* +2 per held frame dropped unexported, -1 per exported one; > 16 turns zc_ok off */
+    /* The evidence for zc_ok, under RKDriver.zc_lock (see "zero-copy evidence"): the pictures the client is expected
+       to show are numbered in decoding order, and each gets one verdict, "taken" or "missed". */
+    uint32_t        zc_head;        /* pictures numbered so far: the next one's number */
+    uint32_t        zc_tail;        /* the oldest picture without a verdict; zc_head - zc_tail <= ZC_WINDOW */
+    uint64_t        zc_seen;        /* bit i: picture zc_tail + i was taken, and waits for the pictures before it */
+    unsigned        zc_credit;      /* +1 per picture taken, minus one proof per picture missed; zc_ok while it is
+                                       at least one proof (ZC_PROOF + zc_nsurf) */
+    unsigned        zc_nsurf;       /* surfaces this decoder has put numbered pictures into */
+    bool            zc_told;        /* the first missed picture is logged whatever the credit */
     /* AV1: which picture MPP holds in each of its 8 reference slots (surface + its gen), as the refresh masks we sent
        say.  The synthesised show_existing of a KEY must name a slot that really holds that KEY: the old guess (slot 0
        when the KEY's mask had been cleared) showed whatever MPP had there -- with the deferred refresh, a picture MPP had
@@ -387,13 +401,23 @@ typedef struct {
      * exporting it after this decode (Chromium imports once at pool creation; vaDeriveImage/vaGetImage users)
      * gets the old copy instead: surface_zc_materialize() copies into priv_buf at vaSyncSurface/DeriveImage/
      * GetImage time.  MPP never writes a buffer while a frame holds it (refcounted), so a reference picture that is
-     * exported stays intact.  zc_prev keeps an exported frame alive if a second output lands on the same surface. */
+     * exported stays intact.  zc_prev keeps an exported frame alive if a second output lands on the same surface.
+     * A handle is then MPP's buffer of one picture and says nothing about the surface's next one, so frames are kept
+     * only for a decoder whose client takes a new handle for every picture it shows (RKContext.zc_ok). */
     MppFrame     zc_frame, zc_prev;
     int          zc_fd;          /* zc_frame's buffer fd (owned by MPP, valid while the frame is held) */
     int          zc_hs, zc_vs;   /* MPP's strides for that frame */
     size_t       zc_size;
     bool         zc_exported;    /* handed to the client by ExportSurfaceHandle since it arrived */
-    uint32_t     exported_gen;   /* gen at the last ExportSurfaceHandle after a decode (0 = none) */
+    /* Zero-copy evidence (RKContext.zc_ok), under `lock`: the picture in this surface is number zc_num of the
+       decoder whose RKContext.life is zc_life, zc_wait says that it has no verdict yet, zc_ev what the client has
+       done with it so far (ZC_EV_*), and zc_took that its verdict was "taken" (while it is still the surface's
+       picture: a later read through an image takes that back). */
+    unsigned     zc_life;
+    uint32_t     zc_num;
+    bool         zc_wait;
+    bool         zc_took;
+    uint8_t      zc_ev;
     int          prime_fd;       /* dup'd fd to priv_buf, stable for surface lifetime */
     int          hstride;
     int          vstride;
@@ -487,6 +511,10 @@ typedef struct {
        configs and surface pools on one driver instance concurrently. Context slots are claimed under their own
        out_lock instead. */
     pthread_mutex_t obj_lock;
+    /* Guards every context's zero-copy evidence (RKContext.zc_head to zc_nsurf, and the writers of zc_ok), and a
+       context slot's `used` and `life` as that code reads them: held where a slot is cleared or claimed.  A leaf
+       lock like the two above, taken under out_lock or a surface's lock; under it, nothing but a log line. */
+    pthread_mutex_t zc_lock;
     bool            exports_decoded; /* ExportSurfaceHandle was called on a decoded surface: an exporting client */
 } RKDriver;
 
@@ -516,21 +544,181 @@ static RKBuffer *buffer_by_id(RKDriver *d, VABufferID id) {
     return (idx < MAX_BUFFERS && d->buffers[idx].used) ? &d->buffers[idx] : NULL;
 }
 
-/* Zero-copy eligibility is reversible: a client that keeps rendering into surfaces whose held frame it never exported
-   (nor synced, which would have copied it) is reading them through an old import -- Chromium/GStreamer after a stray
-   re-export.  Score it: +2 per such frame, -1 per exported one; above 16, zero-copy goes off for the context until the
-   re-export rule turns it on again.  Firefox leaves ~10 % unexported (AV1 hidden frames never shown) and stays on. */
-static void zc_note_drop(RKDriver *d, VAContextID cid, bool unexported) {
-    RKContext *c = context_by_id(d, cid);
-    if (!c || !__atomic_load_n(&c->zc_ok, __ATOMIC_ACQUIRE)) return;
-    int sc = __atomic_load_n(&c->zc_score, __ATOMIC_RELAXED);
-    sc = unexported ? sc + 2 : (sc > 0 ? sc - 1 : 0);
-    if (sc > 16) {
-        __atomic_store_n(&c->zc_ok, false, __ATOMIC_RELEASE);
-        sc = 0;
-        LOG("zero-copy: context 0x%x renders into surfaces whose frames it never exported: zero-copy off", cid);
+/* ── zero-copy evidence ──────────────────────────────────────────
+ * With zero-copy (RKSurface.zc_frame) an exported handle is MPP's buffer of ONE picture, not the surface's storage:
+ * once the client renders into the surface again, MPP is free to decode any other picture into that buffer.  That is
+ * right for a client that takes a new handle for every picture it shows, and wrong pictures for one that keeps a
+ * handle and shows the surface's later pictures through it (RKContext.zc_ok names both kinds).  A handle that has
+ * been handed out cannot be repaired, so for the second kind zero-copy must never come on, not even for a while.
+ * Up to 5.0.0 one surface exported again after a new decode turned it on, which the first 15 pictures of mpv's
+ * vo_dmabuf_wayland do: pictures out of order from then on (KI-26).
+ *
+ * The evidence.  The pictures the client is expected to show are numbered in decoding order (zc_track; hidden VP8,
+ * VP9 and AV1 pictures are left out: a client shows those, if at all, without another decode).  Each gets one
+ * verdict.  "Taken": the client called ExportSurfaceHandle AND vaSyncSurface on the surface, in either order, after
+ * the picture's EndPicture and before the surface was rendered into again.  That is what va.h asks of a client that
+ * reads a picture through a new handle ("This does not perform any synchronisation.  If the contents of the surface
+ * will be read, vaSyncSurface() must be called before doing so"), and what Firefox, mpv's hwdec_vaapi, FFmpeg's DRM
+ * mapping and VLC do for every picture.  vo_dmabuf_wayland never calls vaSyncSurface, so no sequence of seeks, loops
+ * or reconfigurations makes it look like one of them.  "Missed": the surface was rendered into again or destroyed
+ * first, or ZC_WINDOW later pictures were numbered first.  Verdicts are counted in picture order: a picture without
+ * one holds back those after it.
+ * A picture read through an image (vaDeriveImage, vaGetImage) reached the client through the surface's own buffer,
+ * whatever else was done with it: it is never "taken", and if it had been, it costs a proof like a missed one
+ * (zc_image_locked).  Somebody else in the client's process may sync a surface the VO exported: mpv's screenshot of
+ * a hardware frame is FFmpeg's download, vaSyncSurface and then vaDeriveImage, and with "screenshot each-frame" that
+ * completed the evidence for every picture vo_dmabuf_wayland exported.
+ *
+ * The rule.  A credit: +1 for each picture taken, up to ZC_CREDIT_CAP proofs; minus one proof for each picture
+ * missed, not below 0.  A proof is ZC_PROOF + zc_nsurf pictures.  Zero-copy is on while the credit is at least one
+ * proof: from nothing it takes a proof's worth of pictures in a row, each taken, to come on, and a client with two
+ * proofs or more to its credit keeps it through a picture it decodes and does not show.
+ *
+ * Why count at all, when the sync already tells today's clients apart: a client may keep handles and still sync the
+ * pictures it exports.  Take one that keeps a handle per surface once it holds 15 and forgets them all at a seek.
+ * Between two seeks it takes at most 15 + S - 1 pictures (15 until it holds 15 handles, then one for each surface it
+ * holds none for; S = zc_nsurf).  At a seek it drops a picture it has decoded and not shown (mpv keeps two decoded
+ * frames), and of the pictures decoded after that one only B pictures shown before it can have been taken: at most
+ * 16 (x264 and x265 stop there).  So it never has more than 30 + S taken between two missed, two short of a proof,
+ * and each missed picture puts its credit back to 0.  What that leaves open is in docs/DEVELOPMENT.md.
+ * ────────────────────────────────────────────────────────────── */
+#define ZC_PROOF      32      /* 15 handles + 16 B pictures + 1 (see above) */
+#define ZC_CREDIT_CAP 4       /* proofs a credit can hold: three pictures missed in a row are absorbed, not four */
+#define ZC_WINDOW     64      /* a picture still not taken when this many later ones have been numbered is "missed" */
+_Static_assert(ZC_WINDOW == 64, "RKContext.zc_seen holds one bit per picture of the window, and a log line names it");
+#define ZC_EV_EXPORT  1u      /* RKSurface.zc_ev: ExportSurfaceHandle on the waiting picture ... */
+#define ZC_EV_SYNC    2u      /* ... and the client's own vaSyncSurface on it */
+#define ZC_EV_IMAGE   4u      /* vaDeriveImage or vaGetImage on it: read through the surface's own buffer */
+static bool zc_enabled(void);
+
+/* Caller holds d->zc_lock.  The decoder a surface's zc_life names, if it still exists. */
+static RKContext *zc_ctx_locked(RKDriver *d, unsigned life) {
+    for (int i = 0; life && i < MAX_CONTEXTS; i++)
+        if (d->contexts[i].used && d->contexts[i].life == life) return &d->contexts[i];
+    return NULL;
+}
+
+/* Caller holds d->zc_lock.  One proof comes off the credit for picture num, and zero-copy goes off unless a proof
+   is left.  sid, what and when are for the log (sid 0 = not known). */
+static void zc_charge_locked(RKDriver *d, RKContext *c, uint32_t num, VASurfaceID sid, const char *what, const char *when) {
+    unsigned need = ZC_PROOF + c->zc_nsurf, before = c->zc_credit;
+    c->zc_credit = before >= need ? before - need : 0;
+    bool was_on = __atomic_load_n(&c->zc_ok, __ATOMIC_ACQUIRE), on = was_on && c->zc_credit >= need;
+    if (was_on && !on) __atomic_store_n(&c->zc_ok, false, __ATOMIC_RELEASE);
+    /* the first one of a decoder, and then only those that cost something: not every picture of a client that
+       takes none */
+    if (g_log_fp && (was_on || before || !c->zc_told)) {
+        char where[32] = "";
+        if (sid) snprintf(where, sizeof where, " (surface 0x%x)", (unsigned)sid);
+        LOG("zero-copy: context 0x%x: picture %u%s was %s %s: credit %u -> %u of %u needed, %s",
+            (unsigned)(CONTEXT_ID_BASE + (unsigned)(c - d->contexts)), num, where, what, when, before, c->zc_credit,
+            need, on ? "zero-copy stays on" : was_on ? "zero-copy off" : "pictures are copied");
+        c->zc_told = true;
     }
-    __atomic_store_n(&c->zc_score, sc, __ATOMIC_RELAXED);
+}
+
+/* Caller holds d->zc_lock.  Picture num, still in the window, is "missed": it costs a proof.  The pictures before it
+   leave the window with it: a verdict for one of them would be counted out of order. */
+static void zc_miss_locked(RKDriver *d, RKContext *c, uint32_t num, VASurfaceID sid, const char *what, const char *when) {
+    uint32_t n = num - c->zc_tail + 1;
+    c->zc_seen = n < ZC_WINDOW ? c->zc_seen >> n : 0;
+    c->zc_tail = num + 1;
+    zc_charge_locked(d, c, num, sid, what, when);
+}
+
+/* Caller holds d->zc_lock.  Count the "taken" verdicts that no earlier picture holds back any more, and turn
+   zero-copy on when the credit is a proof -- for a decoder whose frames zero-copy can keep (not 10-bit, not a stride
+   that is no multiple of 64: those are copied whatever the client does, and their log should not say otherwise). */
+static void zc_count_locked(RKDriver *d, RKContext *c) {
+    unsigned need = ZC_PROOF + c->zc_nsurf;
+    while (c->zc_seen & 1) {
+        c->zc_seen >>= 1; c->zc_tail++;
+        if (c->zc_credit < ZC_CREDIT_CAP * need) c->zc_credit++;
+    }
+    if (c->zc_credit >= need && zc_enabled() && __atomic_load_n(&c->zc_fit, __ATOMIC_ACQUIRE) &&
+        !__atomic_load_n(&c->zc_ok, __ATOMIC_ACQUIRE)) {
+        __atomic_store_n(&c->zc_ok, true, __ATOMIC_RELEASE);
+        LOG("zero-copy: context 0x%x: credit %u of %u needed (%u surfaces), every picture exported and synced: zero-copy on",
+            (unsigned)(CONTEXT_ID_BASE + (unsigned)(c - d->contexts)), c->zc_credit, need, c->zc_nsurf);
+    }
+}
+
+/* what the client did with a picture it did not take, for the log */
+static const char *zc_what(unsigned ev) {
+    return ev & ZC_EV_IMAGE ? "read through an image of the surface" : ev == ZC_EV_EXPORT ? "exported but not synced" :
+           ev == ZC_EV_SYNC ? "synced but not exported" : "neither exported nor synced";
+}
+
+/* Caller holds s->lock.  The picture in the surface gets its verdict, if it still waits for one: "taken" when
+   missed is NULL, else "missed", missed saying when (for the log). */
+static void zc_verdict_locked(RKDriver *d, RKSurface *s, VASurfaceID sid, const char *missed) {
+    if (missed) s->zc_took = false;              /* the surface's picture is over: nothing left to take back */
+    if (!s->zc_wait) return;
+    s->zc_wait = false;
+    s->zc_took = !missed;
+    pthread_mutex_lock(&d->zc_lock);
+    RKContext *c = zc_ctx_locked(d, s->zc_life);
+    /* in the window: neither its age nor a "missed" for a later picture has settled it already */
+    if (c && s->zc_num - c->zc_tail < c->zc_head - c->zc_tail) {
+        if (missed) zc_miss_locked(d, c, s->zc_num, sid, zc_what(s->zc_ev), missed);
+        else        c->zc_seen |= (uint64_t)1 << (s->zc_num - c->zc_tail);
+        zc_count_locked(d, c);
+    }
+    pthread_mutex_unlock(&d->zc_lock);
+}
+
+/* Caller holds s->lock.  The client exported the surface or synced it (ev): once it has done both for the picture
+   that waits there, and has not read it through an image, the picture is "taken". */
+static void zc_evidence_locked(RKDriver *d, RKSurface *s, VASurfaceID sid, unsigned ev) {
+    if (!s->zc_wait) return;                     /* nothing decoded into it, or this picture has its verdict */
+    s->zc_ev |= (uint8_t)ev;
+    if (s->zc_ev == (ZC_EV_EXPORT | ZC_EV_SYNC)) zc_verdict_locked(d, s, sid, NULL);
+}
+
+/* Caller holds s->lock.  The client reads the surface through an image (vaDeriveImage, vaGetImage): its picture
+   reaches the client through the surface's own buffer, so it is not one the client took through a new handle,
+   whatever else was done with it (see "zero-copy evidence").  A client that does take a handle per picture and
+   now and then makes a screenshot pays one proof for it, which a full credit covers. */
+static void zc_image_locked(RKDriver *d, RKSurface *s, VASurfaceID sid) {
+    if (s->zc_wait) { s->zc_ev |= ZC_EV_IMAGE; return; }   /* no verdict yet: "missed" when its surface is used again */
+    if (!s->zc_took) return;                     /* no numbered picture here, or missed or taken back already */
+    s->zc_took = false;
+    pthread_mutex_lock(&d->zc_lock);
+    RKContext *c = zc_ctx_locked(d, s->zc_life);
+    if (c) {
+        const char *what = "exported and synced, but then read through an image of the surface", *when = "(vaDeriveImage or vaGetImage)";
+        /* still held back by an earlier picture: missed like any other; counted already: its proof comes off */
+        if (s->zc_num - c->zc_tail < c->zc_head - c->zc_tail) zc_miss_locked(d, c, s->zc_num, sid, what, when);
+        else zc_charge_locked(d, c, s->zc_num, sid, what, when);
+        zc_count_locked(d, c);
+    }
+    pthread_mutex_unlock(&d->zc_lock);
+}
+
+/* A picture the client is expected to show has gone to the decoder for surface sid: number it.  Called on the
+   client's decoding thread, after the BeginPicture that gave the surface's previous picture its verdict. */
+static void zc_track(RKDriver *d, RKContext *c, VASurfaceID sid) {
+    RKSurface *s = surface_by_id(d, sid);
+    if (!s) return;
+    pthread_mutex_lock(&s->lock);
+    /* a picture still waiting here was replaced where no verdict is given: an H.264 picture that BeginPicture took
+       for the second field of a pair and that turned out to be a new one */
+    zc_verdict_locked(d, s, sid, "before another picture replaced it");
+    pthread_mutex_lock(&d->zc_lock);
+    if (c->zc_head - c->zc_tail == ZC_WINDOW) {  /* the window is full: its oldest picture has waited long enough */
+        zc_miss_locked(d, c, c->zc_tail, 0, "not exported and synced", "while 64 later pictures were decoded");
+        zc_count_locked(d, c);
+    }
+    if (s->zc_life != c->life) {                 /* this decoder's first picture for the surface */
+        s->zc_life = c->life;
+        if (c->zc_nsurf < MAX_SURFACES) c->zc_nsurf++;
+    }
+    s->zc_num  = c->zc_head++;
+    s->zc_wait = true;
+    s->zc_took = false;
+    s->zc_ev   = 0;
+    pthread_mutex_unlock(&d->zc_lock);
+    pthread_mutex_unlock(&s->lock);
 }
 
 /* zero-copy helpers (defined with assign_mpp_frame) */
@@ -655,6 +843,7 @@ static VAStatus rk_Terminate(VADriverContextP ctx) {
     }
     pthread_mutex_destroy(&d->buf_lock);
     pthread_mutex_destroy(&d->obj_lock);
+    pthread_mutex_destroy(&d->zc_lock);
     free(d);
     ctx->pDriverData = NULL;
     return VA_STATUS_SUCCESS;
@@ -1416,6 +1605,7 @@ static VAStatus rk_DestroySurfaces(VADriverContextP ctx,
         while (s->waiters > 0) pthread_cond_wait(&s->cond, &s->lock);
         VAContextID cid = s->ctx_id;
         MppFrame za, zb;
+        zc_verdict_locked(d, s, list[i], "before its surface was destroyed");
         surface_zc_take_locked(s, &za, &zb);
         pthread_mutex_unlock(&s->lock);
         RKContext *c = cid ? context_by_id(d, cid) : NULL;
@@ -1627,6 +1817,7 @@ static VAStatus rk_CreateContext(VADriverContextP ctx,
         if (c->used) continue;                 /* busy: don't queue behind its frame copy or teardown */
         pthread_mutex_lock(&c->out_lock);      /* claim: test and mark in one step */
         if (c->used) { pthread_mutex_unlock(&c->out_lock); continue; }
+        pthread_mutex_lock(&d->zc_lock);       /* zc_ctx_locked reads `used` and `life` of every slot */
         CTX_CLEAR(c);
         __atomic_store_n(&d->exports_decoded, false, __ATOMIC_RELEASE);   /* decided afresh for this decoder (see the AV1 size check) */
         c->mpp       = mpp;
@@ -1642,6 +1833,7 @@ static VAStatus rk_CreateContext(VADriverContextP ctx,
         c->pics_since_wait = PACE_AFTER;      /* paced until the client is seen to wait on a picture */
         c->start_left = pace_start_n();       /* and its first pictures are decoded before EndPicture returns */
         c->used      = true;
+        pthread_mutex_unlock(&d->zc_lock);
         pthread_mutex_unlock(&c->out_lock);
         out_thread_start(c, d);
         /* decided once: the copy rules and the attach must agree for the decoder's whole life (out_started is
@@ -1688,7 +1880,9 @@ static VAStatus rk_DestroyContext(VADriverContextP ctx, VAContextID id) {
     free(c->av1_pending.tiles_buf); c->av1_pending.tiles_buf = NULL; c->av1_pending.valid = false;
     rk_mpp_teardown_locked(c);
     fence_ctx_close(c, d);                     /* write fences: release what is pending, close this decoder's vgem fd */
+    pthread_mutex_lock(&d->zc_lock);           /* no verdict is written into a slot while it is cleared */
     CTX_CLEAR(c);                              /* used = false, life = 0; out_lock and av1_lock untouched */
+    pthread_mutex_unlock(&d->zc_lock);
     /* wake whoever waits in vaSyncSurface on this decoder's surfaces: they see life change and return at once */
     for (int i = 0; i < MAX_SURFACES; i++) {
         RKSurface *ws = &d->surfaces[i];
@@ -1817,8 +2011,6 @@ static VAStatus rk_BeginPicture(VADriverContextP ctx,
     if (s) {
         MppFrame za, zb;
         pthread_mutex_lock(&s->lock);
-        VAContextID zc_ctx = s->ctx_id;
-        bool zc_held = s->zc_frame != NULL, zc_unexported = zc_held && !s->zc_exported;
         bool first = s->gen == 0, imported = s->pre_exported;
         s->decoded = false;
         s->decode_failed = false;
@@ -1831,10 +2023,11 @@ static VAStatus rk_BeginPicture(VADriverContextP ctx,
             c->importer = true;
             LOG("pace: context 0x%x: the client imports surfaces before decoding into them", ctx_id);
         }
-        surface_zc_take_locked(s, &za, &zb);     /* the client renders into it again: done with the old picture */
+        /* the client renders into it again: done with the old picture, taken or not (zero-copy evidence) */
+        zc_verdict_locked(d, s, render_target, "before its surface was rendered into again");
+        surface_zc_take_locked(s, &za, &zb);
         pthread_mutex_unlock(&s->lock);
         zc_drop2(za, zb);
-        if (zc_held) zc_note_drop(d, zc_ctx, zc_unexported);
     }
     return VA_STATUS_SUCCESS;
 }
@@ -2270,17 +2463,17 @@ static void assign_mpp_frame(MppFrame frame, RKContext *c, RKDriver *d)
 
     /* 8-bit zero-copy: keep MPP's frame (see RKSurface.zc_frame) */
     int zfd = buf ? mpp_buffer_get_fd(buf) : -1;
-    if (zc_enabled() && __atomic_load_n(&c->zc_ok, __ATOMIC_ACQUIRE) &&
+    /* a frame zero-copy can keep, whatever the surface.  Invariant 2: an exported pitch is 64-aligned (a 16-aligned
+       one green-screens the RK3588 EGL importer, REPRO.md).  MPP aligns AV1/H.264/VP8 frames up to 1920 wide to 16
+       only (854 -> 864, 426 -> 432), so those take the copy into the 64-aligned surface buffer.  With fhs % 64 == 0
+       the chroma plane's offset (fhs * fvs) and pitch are 64-aligned too. */
+    bool zfit = !MPP_FRAME_FMT_IS_YUV_10BIT(ffmt) && (ffmt & MPP_FRAME_FMT_MASK) == MPP_FMT_YUV420SP &&
+                zfd > 0 && fwidth > 0 && fheight > 0 && fhs >= fwidth && fvs >= fheight && (fhs % 64) == 0 &&
+                mpp_buffer_get_size(buf) >= (size_t)fhs * fvs * 3 / 2;
+    __atomic_store_n(&c->zc_fit, zfit, __ATOMIC_RELEASE);   /* zc_count_locked: no "zero-copy on" for a decoder that never can */
+    if (zc_enabled() && __atomic_load_n(&c->zc_ok, __ATOMIC_ACQUIRE) && zfit &&
         !s->imported &&                          /* the client samples its own buffer: the picture must be copied into it */
-        !MPP_FRAME_FMT_IS_YUV_10BIT(ffmt) && (ffmt & MPP_FRAME_FMT_MASK) == MPP_FMT_YUV420SP &&
-        zfd > 0 && fwidth > 0 && fheight > 0 && fhs >= fwidth && fvs >= fheight &&
-        /* invariant 2: an exported pitch is 64-aligned (a 16-aligned one green-screens the RK3588 EGL importer,
-           REPRO.md).  MPP aligns AV1/H.264/VP8 frames up to 1920 wide to 16 only (854 -> 864, 426 -> 432), so those
-           take the copy into the 64-aligned surface buffer.  With fhs % 64 == 0 the chroma plane's offset
-           (fhs * fvs) and pitch are 64-aligned too. */
-        (fhs % 64) == 0 &&
-        fwidth <= (s->hstride ? s->hstride : s->width) && fheight <= (s->vstride ? s->vstride : s->height) &&
-        mpp_buffer_get_size(buf) >= (size_t)fhs * fvs * 3 / 2) {
+        fwidth <= (s->hstride ? s->hstride : s->width) && fheight <= (s->vstride ? s->vstride : s->height)) {
         MppFrame drop = NULL;
         pthread_mutex_lock(&s->lock);
         if (tagged && pgen != s->gen) {          /* re-targeted while the frame was in flight */
@@ -2703,6 +2896,7 @@ static VAStatus do_h264_decode(RKContext *c, RKDriver *d)
         c->dq_tail = (c->dq_tail + 1) & 63;
     }
     pthread_mutex_unlock(&c->out_lock);
+    if (!second_field) zc_track(d, c, c->render_target);   /* zero-copy evidence: a field pair is one picture */
 
     /* Debug valve: RKVA_DUMP_H264=<path> appends every assembled H.264 packet so
        `ffmpeg -f h264 -i <path> -f null -` (or a hybrid with the original's
@@ -2920,6 +3114,20 @@ static VAStatus do_generic_decode(RKContext *c, RKDriver *d)
      * poll/block for them — see the is_hidden handling after decode_put_packet. */
     bool is_hidden = (c->coding == MPP_VIDEO_CodingVP9) &&
                      !vp9_show_frame(pkt_data, pkt_sz);
+    /* For the zero-copy evidence only: will the client show this picture?  A VP8 altref is hidden as well, and the
+       frame tag says so (bit 4 of its first byte) -- where the client sends the frame with its tag: Chromium does
+       (slice_data_offset = the first partition's offset, 3 or 10 bytes in).  FFmpeg cuts the header off
+       (slice_data_offset 0), and VA-API's VP8 parameters do not carry the bit: such a picture counts as shown.
+       What is done with a hidden VP8 frame otherwise (queue, MPP's output) is not touched. */
+    bool zc_shown = !is_hidden;
+    if (c->coding == MPP_VIDEO_CodingVP8) {
+        for (int i = 0; i < c->n_pending; i++) {
+            RKBuffer *b = buffer_by_id(d, c->pending[i]);
+            if (!b || b->type != VASliceParameterBufferType || b->size < sizeof(VASliceParameterBufferVP8)) continue;
+            if (((const VASliceParameterBufferVP8 *)b->data)->slice_data_offset >= 3) zc_shown = (pkt_data[0] >> 4) & 1;
+            break;
+        }
+    }
 
     /* Pre-drain: consume any frames MPP already has ready from previous
      * packets.  Keyframes that timed out in the previous EndPicture poll
@@ -2941,6 +3149,7 @@ static VAStatus do_generic_decode(RKContext *c, RKDriver *d)
         c->dq_tail = (c->dq_tail + 1) & 63;
     }
     pthread_mutex_unlock(&c->out_lock);
+    if (zc_shown) zc_track(d, c, c->render_target);     /* zero-copy evidence: the client shows no altref */
 
     /* Debug valve: RKVA_DUMP_HEVC=<path> appends every assembled HEVC packet
        so `ffmpeg -f hevc -i <path> -f null -` can name a broken syntax element. */
@@ -3515,7 +3724,9 @@ static VAStatus do_av1_decode_locked(RKContext *c, RKDriver *d) {
         if (ds) {
             p->out_surface = pp->current_display_picture;
             MppFrame za, zb;
-            pthread_mutex_lock(&ds->lock); ds->decoded = false; ds->decode_failed = false; ds->ctx_id = (VAContextID)(CONTEXT_ID_BASE + (unsigned)(c - d->contexts)); if (++ds->gen == 0) ds->gen = 1; fence_signal_locked(ds, NULL); ds->vg_busy = false; pthread_cond_broadcast(&ds->cond); surface_zc_take_locked(ds, &za, &zb); pthread_mutex_unlock(&ds->lock);
+            pthread_mutex_lock(&ds->lock); ds->decoded = false; ds->decode_failed = false; ds->ctx_id = (VAContextID)(CONTEXT_ID_BASE + (unsigned)(c - d->contexts)); if (++ds->gen == 0) ds->gen = 1; fence_signal_locked(ds, NULL); ds->vg_busy = false; pthread_cond_broadcast(&ds->cond);
+            zc_verdict_locked(d, ds, p->out_surface, "before its surface was rendered into again");
+            surface_zc_take_locked(ds, &za, &zb); pthread_mutex_unlock(&ds->lock);
             zc_drop2(za, zb);
             LOG("av1: film grain: picture for 0x%x lands on display surface 0x%x", (unsigned)p->surface, (unsigned)p->out_surface);
         }
@@ -3740,6 +3951,7 @@ static VAStatus rk_EndPicture(VADriverContextP ctx, VAContextID ctx_id) {
             VASurfaceID os = mine ? c->av1_pending.out_surface : c->render_target;
             bool shown = mine && c->av1_pending.pp.pic_info_fields.bits.show_frame;
             pthread_mutex_unlock(&c->av1_lock);
+            if (shown) zc_track(d, c, os);       /* zero-copy evidence: the client shows no hidden picture this way */
             av1_pace(c, d, ctx_id, os, shown);
         }
     } else
@@ -3889,6 +4101,7 @@ static VAStatus rk_SyncSurface(VADriverContextP ctx, VASurfaceID id) {
         /* zero-copy: synced but not exported since this decode -- the client reads the surface through an older
            import of priv_buf (Chromium) or will map it: give priv_buf the picture */
         pthread_mutex_lock(&s->lock);
+        zc_evidence_locked(d, s, id, ZC_EV_SYNC);   /* zero-copy evidence: the client waited for this picture itself */
         bool need = s->zc_frame && !s->zc_exported;
         pthread_mutex_unlock(&s->lock);
         /* keep_exported: an ExportSurfaceHandle on another thread may hand MPP's buffer out between the check
@@ -3937,22 +4150,6 @@ static VAStatus rk_ExportSurfaceHandle(VADriverContextP ctx,
     pthread_mutex_lock(&s->lock);
     if (s->gen == 0) s->pre_exported = true;   /* nothing decoded into it yet: an import ahead of decoding */
     pthread_mutex_unlock(&s->lock);
-    /* Zero-copy eligibility (RKContext.zc_ok): this surface exported again after a new decode into it. */
-    {
-        VAContextID ecid = 0; bool reexport = false;
-        pthread_mutex_lock(&s->lock);
-        if (s->ctx_id != 0 && s->gen != 0) {
-            if (s->exported_gen != 0 && s->exported_gen != s->gen) reexport = true;
-            s->exported_gen = s->gen;
-            ecid = s->ctx_id;
-        }
-        pthread_mutex_unlock(&s->lock);
-        RKContext *ec = reexport ? context_by_id(d, ecid) : NULL;
-        if (ec && !__atomic_load_n(&ec->zc_ok, __ATOMIC_ACQUIRE)) {
-            __atomic_store_n(&ec->zc_ok, true, __ATOMIC_RELEASE);
-            LOG("zero-copy: context 0x%x re-exports surfaces after decoding: zero-copy on", ecid);
-        }
-    }
 
     /* If decode is in progress, sync now so the exported DMA-BUF contains the
      * correct frame. Firefox calls ExportSurfaceHandle before SyncSurface when
@@ -3983,6 +4180,9 @@ static VAStatus rk_ExportSurfaceHandle(VADriverContextP ctx,
     uint32_t isz = !s->imported ? 0u : s->imp_size > 0xffffffffu ? 0xffffffffu : (uint32_t)s->imp_size;
     int export_fd = fd >= 0 ? dup(fd) : -1;   /* under the lock: the held frame cannot be released meanwhile */
     if (zc && export_fd >= 0) s->zc_exported = true;
+    /* zero-copy evidence: the client asked for this picture's handle.  The wait above is this function's own and
+       no evidence: only the client's vaSyncSurface is (rk_SyncSurface). */
+    if (export_fd >= 0) zc_evidence_locked(d, s, id, ZC_EV_EXPORT);
     pthread_mutex_unlock(&s->lock);
 
     if (fd < 0) {
@@ -4148,6 +4348,7 @@ static VAStatus rk_DeriveImage(VADriverContextP ctx,
     RKDriver  *d = drv_from_ctx(ctx);
     RKSurface *s = surface_by_id(d, sid);
     if (!s || !s->priv_buf) return VA_STATUS_ERROR_INVALID_SURFACE;
+    pthread_mutex_lock(&s->lock); zc_image_locked(d, s, sid); pthread_mutex_unlock(&s->lock);   /* zero-copy evidence */
     surface_zc_materialize(d, s, true);      /* the image aliases priv_buf */
 
     void *ptr = mpp_buffer_get_ptr(s->priv_buf);
@@ -4213,6 +4414,7 @@ static VAStatus rk_GetImage(VADriverContextP ctx, VASurfaceID surface_id,
     RKSurface *s  = surface_by_id(d, surface_id);
     RKBuffer  *ib = buffer_by_id(d, (VABufferID)image_id);
     if (!s || !ib || !s->priv_buf || !ib->data) return VA_STATUS_ERROR_INVALID_SURFACE;
+    pthread_mutex_lock(&s->lock); zc_image_locked(d, s, surface_id); pthread_mutex_unlock(&s->lock);   /* zero-copy evidence */
     surface_zc_materialize(d, s, true);      /* read from priv_buf below */
 
     int hs  = s->hstride ? s->hstride : s->width;
@@ -4500,6 +4702,7 @@ VAStatus __vaDriverInit_1_20(VADriverContextP ctx)  /* NOLINT */
     ctx->pDriverData = d;
     pthread_mutex_init(&d->buf_lock, NULL);
     pthread_mutex_init(&d->obj_lock, NULL);
+    pthread_mutex_init(&d->zc_lock, NULL);
     for (int i = 0; i < MAX_CONTEXTS; i++) {
         pthread_mutex_init(&d->contexts[i].out_lock, NULL);   /* live as long as the driver (see RKContext) */
         pthread_mutex_init(&d->contexts[i].av1_lock, NULL);

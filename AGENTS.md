@@ -83,8 +83,20 @@ Releases are triggered by the human maintainer, never autonomously.
    down. Nothing blocks inside MPP while holding `out_lock`. Packets carry
    `(surface generation << 32) | surface` as PTS; an output for a re-targeted
    surface is dropped. Zero-copy: a surface may hold MPP's frame (`zc_frame`)
-   until the client renders into it again; only for contexts seen re-exporting
-   (`zc_ok`), never for a writable export.
+   until the client renders into it again; only for a context whose client
+   has earned it (`zc_ok`): a picture counts when the client both exported
+   and synced it before its surface was reused, and did not read it through
+   an image (`zc_track`, `zc_evidence_locked`, `zc_image_locked`), a credit
+   of 32 + S such pictures turns zero-copy
+   on, and each picture that does not count takes 32 + S off again (state
+   under the leaf lock `zc_lock`); never for a writable export. Never loosen
+   this on the strength of a client "re-exporting", and never count an export
+   alone: mpv's vo_dmabuf_wayland exports its first 15 pictures after every
+   seek and every VO reconfiguration and then keeps the handles (KI-26; the
+   first fix counted exports and failed at four reconfigurations in a row,
+   the second counted any sync and failed when mpv's screenshot synced the
+   surfaces for it).
+   `tests/va-kept-handles.c` is the check.
 
 - **Never write a DRM fourcc as a hex literal, and never blame the GPU stack without Mesa's own error text.** KI-3 lived for three releases because `DRM_FORMAT_GR1616` was typed as `0x36315247` ("GR16", not a format) and nobody ran the failing client with `EGL_LOG_LEVEL=debug`, which names the rejected check in one line. Fourccs go through `RK_FOURCC()`; a "blocked upstream" claim needs the exact refusing function quoted.
 - **A probe that passes is not a frame that displays.** The pre-decode placeholder exports as 8-bit, so mpv's VA-API format probe cannot exercise the 10-bit branch. Prove a path with real decoded frames (import-failure count = 0 in the same run that shows `hwdec-current`).
@@ -154,10 +166,12 @@ Client notes:
 - Logs are silent unless `RK_VAAPI_LOG=/path`. One-frame P010 dump: `RKVA_DUMP=/path`.
 - mpv with `--vo=null` never initializes VA-API; hwdec tests need a display session.
 - assign_mpp_frame `copied=`: 1 CPU memcpy · 2 RGA blit (8-bit) · 3 NV15→P010 CPU repack · 4 RGA NV15→P010 blit;
-  `zero-copy fd=` = the frame is held, not copied; `zero-copy: ... read without an export` = the late copy.
+  `zero-copy fd=` = the frame is held, not copied; `zero-copy: ... read without an export` = the late copy;
+  `zero-copy: context ...: credit N of N needed ...: zero-copy on` and `picture N ... was exported but not synced ...:
+  credit A -> B of N needed, zero-copy off` (or `stays on`, or `pictures are copied`) = the evidence rule (KI-26).
 - Switches: `RKVA_H264_INITQP=coded|ffmpeg` (High 10 initial QP: whether the client added the bit-depth offset, KI-17;
   default = recognise Chromium/GStreamer as coded, everything else as ffmpeg), `RKVA_DUMP_H264=file` / `RKVA_DUMP_HEVC=file`
-  (the stream sent to MPP), `RKVA_ZERO_COPY=0` (always copy), `RKVA_SYNC_POLL=1` (no output thread: sync and AV1 pacing poll MPP every 1 ms),
+  (the stream sent to MPP), `RKVA_ZERO_COPY=0` (always copy; nothing forces zero-copy on), `RKVA_SYNC_POLL=1` (no output thread: sync and AV1 pacing poll MPP every 1 ms),
   `RKVA_AV1_NO_DEFER=1` (re-decode early-synced AV1 pictures even with a capable MPP),
   `RKVA_PACE=n` (AV1 pictures in flight for a client that never waits, default 2, 0 = no pacing: Chromium
   then shows old pictures or green again), `RKVA_PACE_START=n` (start window: shown pictures a new paced decoder
