@@ -19,7 +19,10 @@
  *               (one per call, usage hint only), the first clip decoded, context and surfaces destroyed, the exported
  *               dma-bufs imported again, one vaCreateSurfaces(DRM_PRIME) call each, plus one new driver-allocated
  *               surface in the same context, and the second clip decoded: every frame must show the second clip
- *               (an old driver leaves the first clip in the re-imported ones: "the stale-picture bug")
+ *               (an old driver leaves the first clip in the re-imported ones: "the stale-picture bug").  Where the
+ *               driver offers video processing (RKVA_VPP=1 for this program) every pooled surface is first cleared
+ *               with a blit from a 16x16 surface of zeros, as Chromium 160 and newer does before it decodes into
+ *               one: the pictures must come out the same, and a re-imported buffer must be zero after its clear
  *   crop        a buffer with room for half the clip's height (its chroma plane is short) and the clip's full
  *               pictures: only what fits may be written
  *   depth       a buffer of the other bit depth than the stream: nothing may be written, vaEndPicture must refuse
@@ -559,12 +562,95 @@ out:
     for (int i = 0; i < made; i++) buf_free(&buf[i]);
 }
 
+/* ── Chromium 160's clear ────────────────────────────────────────────────── */
+/* From version 160 on Chromium clears every surface it allocates or imports for a decoder, before the first picture
+   goes into it, with a video processing blit from a 16x16 surface of zeros (VaapiVideoDecoder::ClearVASurfaceWithVpp;
+   the calls below are VaapiWrapper::BlitSurface's).  Where the driver offers the entrypoint the pool stage does the
+   same, so the pictures it checks were decoded into cleared surfaces; elsewhere the stage runs as it always did.
+   tests/va-vpp.c checks the blit itself. */
+static struct { bool on; VAConfigID cfg; VAContextID ctx; VASurfaceID zero; VABufferID buf; } vpp;
+
+static void vpp_close(VADisplay dpy) {
+    if (!vpp.on) return;
+    if (vpp.buf != VA_INVALID_ID) vaDestroyBuffer(dpy, vpp.buf);
+    vaDestroyContext(dpy, vpp.ctx);
+    vaDestroySurfaces(dpy, &vpp.zero, 1);
+    vaDestroyConfig(dpy, vpp.cfg);
+    vpp.on = false;
+}
+/* true = the driver offers video processing and the clear surface is ready */
+static bool vpp_open(VADisplay dpy) {
+    VAEntrypoint ep[16]; int nep = 0;
+    VASurfaceAttrib hint = { .type = VASurfaceAttribUsageHint, .flags = VA_SURFACE_ATTRIB_SETTABLE,
+                             .value = { .type = VAGenericValueTypeInteger, .value.i = VA_SURFACE_ATTRIB_USAGE_HINT_VPP_READ } };
+    VAImage img; void *m = NULL;
+    vpp.on = false; vpp.buf = VA_INVALID_ID;
+    if (vaQueryConfigEntrypoints(dpy, VAProfileNone, ep, &nep) != VA_STATUS_SUCCESS || nep < 1 || ep[0] != VAEntrypointVideoProc) return false;
+    if (vaCreateConfig(dpy, VAProfileNone, VAEntrypointVideoProc, NULL, 0, &vpp.cfg) != VA_STATUS_SUCCESS) return false;
+    if (vaCreateContext(dpy, vpp.cfg, 0, 0, 0, NULL, 0, &vpp.ctx) != VA_STATUS_SUCCESS) { vaDestroyConfig(dpy, vpp.cfg); return false; }
+    if (vaCreateSurfaces(dpy, VA_RT_FORMAT_YUV420, 16, 16, &vpp.zero, 1, &hint, 1) != VA_STATUS_SUCCESS) {
+        vaDestroyContext(dpy, vpp.ctx); vaDestroyConfig(dpy, vpp.cfg); return false;
+    }
+    vpp.on = true;                                        /* from here vpp_close() undoes it */
+    if (vaDeriveImage(dpy, vpp.zero, &img) != VA_STATUS_SUCCESS) { vpp_close(dpy); return false; }
+    if (img.format.fourcc != VA_FOURCC_NV12 || vaMapBuffer(dpy, img.buf, &m) != VA_STATUS_SUCCESS || !m) {
+        vaDestroyImage(dpy, img.image_id); vpp_close(dpy); return false;
+    }
+    for (int y = 0; y < 16; y++) memset((uint8_t *)m + img.offsets[0] + (size_t)y * img.pitches[0], 0, 16);
+    for (int y = 0; y < 8; y++)  memset((uint8_t *)m + img.offsets[1] + (size_t)y * img.pitches[1], 0, 16);
+    vaUnmapBuffer(dpy, img.buf);
+    vaDestroyImage(dpy, img.image_id);
+    if (vaSyncSurface(dpy, vpp.zero) != VA_STATUS_SUCCESS) { vpp_close(dpy); return false; }
+    return true;
+}
+/* One clear: the pipeline buffer is made once and mapped again for each blit; the two rectangles it points to are
+   on this function's stack, as they are on BlitSurface's.  The status of the first call that fails. */
+static VAStatus vpp_clear(VADisplay dpy, VASurfaceID sid, int w, int h) {
+    VAStatus st;
+    VARectangle in = { 0, 0, 16, 16 }, out = { 0, 0, (uint16_t)w, (uint16_t)h };
+    void *m = NULL;
+    if (vpp.buf == VA_INVALID_ID) {
+        st = vaCreateBuffer(dpy, vpp.ctx, VAProcPipelineParameterBufferType, sizeof(VAProcPipelineParameterBuffer), 1, NULL, &vpp.buf);
+        if (st != VA_STATUS_SUCCESS) { vpp.buf = VA_INVALID_ID; return st; }
+    }
+    if ((st = vaMapBuffer(dpy, vpp.buf, &m)) != VA_STATUS_SUCCESS) return st;
+    VAProcPipelineParameterBuffer *p = m;
+    memset(p, 0, sizeof *p);
+    p->surface = vpp.zero;
+    p->surface_region = &in;
+    p->surface_color_standard = VAProcColorStandardNone;
+    p->output_region = &out;
+    p->output_background_color = 0xff000000;
+    p->output_color_standard = VAProcColorStandardNone;
+    p->filter_flags = VA_FILTER_SCALING_DEFAULT;
+    p->rotation_state = VA_ROTATION_NONE;
+    vaUnmapBuffer(dpy, vpp.buf);
+    if ((st = vaBeginPicture(dpy, vpp.ctx, sid)) != VA_STATUS_SUCCESS) return st;
+    if ((st = vaRenderPicture(dpy, vpp.ctx, &vpp.buf, 1)) != VA_STATUS_SUCCESS) return st;
+    if ((st = vaEndPicture(dpy, vpp.ctx)) != VA_STATUS_SUCCESS) return st;
+    return vaSyncSurface(dpy, sid);
+}
+/* Is the picture in this buffer all zero? */
+static bool buf_picture_zero(const Buf *b, int w, int h, bool ten) {
+    size_t row = (size_t)w * (ten ? 2 : 1);
+    bool zero = true;
+    cpu_access(b->fd, true, false);
+    for (int y = 0; y < h + h / 2 && zero; y++) {
+        const uint8_t *r = y < h ? b->map + (size_t)y * b->pitch : b->map + (size_t)b->pitch * b->rows + (size_t)(y - h) * b->pitch;
+        for (size_t x = 0; x < row; x++) if (r[x]) { zero = false; break; }
+    }
+    cpu_access(b->fd, false, false);
+    return zero;
+}
+
 /* A driver-allocated surface the way Chromium makes one for its frame pool: one surface per call, the usage hint as
-   the only attribute, then vaSyncSurface and vaExportSurfaceHandle before anything is decoded into it.  The export
-   is mapped read-only: it is what Chromium's compositor would sample. */
+   the only attribute, then vaSyncSurface and vaExportSurfaceHandle before anything is decoded into it, and from
+   Chromium 160 on the clear (where the driver offers video processing).  The export is mapped read-only: it is what
+   Chromium's compositor would sample. */
 static int pool_frame(VADisplay dpy, int w, int h, bool ten, VASurfaceID *sid, Buf *p) {
     VASurfaceAttrib hint = { .type = VASurfaceAttribUsageHint, .flags = VA_SURFACE_ATTRIB_SETTABLE,
                              .value = { .type = VAGenericValueTypeInteger, .value.i = VA_SURFACE_ATTRIB_USAGE_HINT_DECODER } };
+    if (vpp.on) hint.value.value.i |= VA_SURFACE_ATTRIB_USAGE_HINT_VPP_WRITE;       /* Chromium 160 adds it */
     VADRMPRIMESurfaceDescriptor d; struct stat sb;
     memset(&d, 0, sizeof d); memset(p, 0, sizeof *p); p->fd = -1;
     if (vaCreateSurfaces(dpy, ten ? VA_RT_FORMAT_YUV420_10 : VA_RT_FORMAT_YUV420, w, h, sid, 1, &hint, 1) != VA_STATUS_SUCCESS) return -1;
@@ -584,6 +670,13 @@ static int pool_frame(VADisplay dpy, int w, int h, bool ten, VASurfaceID *sid, B
     p->map = mmap(NULL, p->size, PROT_READ, MAP_SHARED, p->fd, 0);
     if (p->map == MAP_FAILED) p->map = NULL;
     if (d.num_objects != 1 || d.num_layers != 2 || !p->map || p->rows < (uint32_t)h) { buf_free(p); vaDestroySurfaces(dpy, sid, 1); return -1; }
+    if (vpp.on) {
+        VAStatus st = vpp_clear(dpy, *sid, w, h);
+        if (st != VA_STATUS_SUCCESS) {
+            FAIL("the clear of a new pooled surface failed: %s (Chromium 160: \"Failed to clear VASurface with VPP\")", vaErrorStr(st));
+            buf_free(p); vaDestroySurfaces(dpy, sid, 1); return -1;
+        }
+    }
     return 0;
 }
 
@@ -598,8 +691,11 @@ static void run_pool(VADisplay dpy, Clip *a, Clip *b) {
     VASurfaceID sid[MAX_PICS];
     Buf pool[MAX_PICS], extra;
     VAStatus st;
-    int got = 0, good = 0;
+    int got = 0, good = 0, cleared = 0;
+    bool clear_failed = false;
     memset(&extra, 0, sizeof extra); extra.fd = -1;
+    if (vpp_open(dpy)) printf("  the driver offers video processing: every pooled surface is cleared before decoding, as Chromium 160 does\n");
+    else note_not_run("the Chromium 160 clear of pooled surfaces (the driver offers no video processing to this program: RKVA_VPP=1)");
     for (; got < n; got++) if (pool_frame(dpy, w, h, ten, &sid[got], &pool[got])) break;
     if (got < n) { FAIL("could not allocate, export and map surface %d of %d", got + 1, n); if (got) vaDestroySurfaces(dpy, sid, got); goto out; }
     /* the driver's own layout: the re-import below has to find the chroma plane at pitch x rows, not pitch x height */
@@ -618,8 +714,20 @@ static void run_pool(VADisplay dpy, Clip *a, Clip *b) {
         e.data_size = (uint32_t)pool[ns].size;            /* Chromium states the file's size */
         st = import_extbuf(dpy, &e, w, h, ten, &sid[ns], 1);
         if (st != VA_STATUS_SUCCESS) { FAIL("vaCreateSurfaces(DRM_PRIME) over exported buffer %d: %s", ns, vaErrorStr(st)); break; }
+        if (vpp.on) {                                     /* the buffer still shows the first clip: the clear must take it away */
+            st = vpp_clear(dpy, sid[ns], w, h);
+            if (st != VA_STATUS_SUCCESS) {
+                FAIL("the clear of re-imported buffer %d failed: %s (Chromium 160: \"Failed to clear VASurface with VPP\")", ns, vaErrorStr(st));
+                clear_failed = true; ns++; break;             /* the surface exists: it is destroyed with the others below */
+            }
+            cleared += buf_picture_zero(&pool[ns], w, h, ten);
+        }
     }
-    if (ns == n - 1) {
+    if (vpp.on && !clear_failed && ns == n - 1) {
+        if (cleared == n - 1) OK("the %d re-imported buffers are zero after their clear", n - 1);
+        else FAIL("%d of %d re-imported buffers are zero after their clear", cleared, n - 1);
+    }
+    if (ns == n - 1 && !clear_failed) {
         if (pool_frame(dpy, w, h, ten, &sid[n - 1], &extra)) FAIL("could not add a driver-allocated surface next to the imported ones");
         else ns = n;
     }
@@ -639,6 +747,7 @@ static void run_pool(VADisplay dpy, Clip *a, Clip *b) {
     }
     for (int i = 0; i < ns; i++) vaDestroySurfaces(dpy, &sid[i], 1);
 out:
+    vpp_close(dpy);
     for (int i = 0; i < got; i++) buf_free(&pool[i]);
     buf_free(&extra);
 }

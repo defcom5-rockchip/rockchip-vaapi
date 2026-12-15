@@ -95,6 +95,12 @@ them correctly — see [KNOWN-ISSUES](KNOWN-ISSUES.md) for the full story.
 > offered also depends on the browser's own build and settings. Chromium builds that decode through libv4l-rkmpp
 > (V4L2) do not use it (KI-6). On Arm's proprietary Mali GL driver, unpatched Firefox and mpv's zero-copy path draw
 > 10-bit near-black — see KI-11 for the fixes.
+>
+> **Chrome and Chromium 160 and newer** clear every decode surface through VA-API video processing before they use
+> it, and stop decoding in hardware when a driver has none: releases up to 5.0.0 have none. The source after 5.0.0
+> has the entrypoint they ask for (`VAProfileNone` / `VAEntrypointVideoProc`: a scaled copy between surfaces, no
+> filters, offered to Chromium only; `RKVA_VPP` below). It is checked without hardware only and has not yet run under
+> a Chrome 160 — see [KI-25](KNOWN-ISSUES.md) for what is and is not verified.
 
 ### AV1
 
@@ -351,6 +357,7 @@ unless a value is listed.
 | `RKVA_PACE_START=n` (0–64, or `all`) | 25 | shown pictures a new decoder decodes before vaEndPicture returns; `all` = every picture | start/switch flicker vs dropped frames |
 | `RKVA_PACE_START_MS=n` (≤ 10000) | 0 | the start window also lasts at least this long | slow starts |
 | `RKVA_FENCE=auto`/`off` | auto | AV1: a dma-buf write fence on each buffer the client holds (Chrome/Chromium import theirs), signalled when the picture has landed, so GPU and compositor wait for the copy; needs the kernel's `vgem` module loaded before the browser starts (`modprobe vgem`); unset or empty, `auto`, `vgem`, `1`, `on`, `yes` = on; `off`, `0`, `no` = the 4.5.0 behaviour (anything else is logged and means off) | AV1 flicker in demanding scenes (KI-16) |
+| `RKVA_VPP=auto`/`1`/`0` | auto | the video processing entrypoint (`VAProfileNone` / `VideoProc`: a scaled copy between NV12/P010 surfaces, no filters), which Chrome/Chromium 160 and newer need to decode in hardware (KI-25; after 5.0.0, not yet verified on hardware): unset or `auto` = offered to Chromium only (recognised by its command line when the driver is loaded) and to a process that cannot read its own command line; `1`, `on`, `yes` = offered to every client; `0`, `off`, `no` = to none, the menu of 5.0.0 (anything else is logged and means `auto`) | `1`: a Chromium the driver does not recognise (`--in-process-gpu`), or a client of your own. Not for mpv: its `vavpp` deinterlacer would start and pass interlaced frames through (KI-20) |
 | `RKVA_AV1_NO_DEFER` | off | never use MPP's deferred refresh (always re-decode) | to compare with other MPP builds |
 | `RKVA_RGA_P010=0` / `RKVA_RGA_COPY=1` | RGA for 10-bit, CPU for 8-bit | choose the copy engine | RGA problems |
 | `RKVA_AV1_WRITER_DEBUG=1`/`2`, `RKVA_DUMP_AV1=file` | off | AV1 bit-writer warnings / dump the stream sent to MPP | AV1 stream problems |

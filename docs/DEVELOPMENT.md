@@ -52,12 +52,14 @@ rockchip-vaapi/
 ├── src/
 │   ├── rockchip_drv_video.c   # Main driver: full VA-API vtable
 │   ├── import.c / import.h    # Imported surfaces: reading and checking the client's dma-buf description
+│   ├── vpp.c / vpp.h          # Video processing: the pixel work of one blit (scaled copy, NV12/P010)
 │   ├── h264.c                 # H.264 SPS/PPS Annex B reconstruction
 │   ├── h264.h
 │   ├── hevc.c / hevc.h        # HEVC VPS/SPS/PPS reconstruction
 │   ├── av1.c / av1.h          # AV1: VA parameters -> sequence/frame header OBUs
 │   ├── av1/                   # vendored GStreamer AV1 bit writer + GLib-free shim
 │   └── bs.h                   # Header-only Exp-Golomb bitstream writer
+├── tests/                     # board tests (va-*.c/.sh, multi-decode, abandon-soak) and no-hardware unit tests
 ├── tests/av1/                 # raw-MPP harness, header dumper, Fluster + attribution scripts
 ├── evidence/                  # measured runs quoted by the docs
 ├── debian/                    # Debian packaging metadata
@@ -94,15 +96,16 @@ Firefox compositor (zero-copy NV12)
 
 ### Object model
 
-The driver maintains four ID-namespaced flat arrays in a single `RKDriver`
+The driver maintains five ID-namespaced flat arrays in a single `RKDriver`
 heap allocation (`ctx->pDriverData`):
 
 | Array | Max | ID base | Struct |
 |-------|-----|---------|--------|
 | `configs` | 16 | `0x01000000` | `RKConfig` |
-| `contexts` | 8 | `0x02000000` | `RKContext` |
-| `surfaces` | 64 | `0x03000000` | `RKSurface` |
+| `contexts` | 8 | `0x02000000` | `RKContext` (a decoder) |
+| `surfaces` | 128 | `0x03000000` | `RKSurface` |
 | `buffers` | 256 | `0x04000000` | `RKBuffer` |
+| `vpp` | 32 | `0x05000000` | `RKVpp` (a video processing context: no decoder behind it) |
 
 ---
 
@@ -268,6 +271,84 @@ Checks: `tests/import-desc-test.c` (no hardware) and `tests/va-import-surfaces.c
 client dma-bufs, re-create a decoder of another codec over the same buffers, the Chromium sequence over the driver's
 own exports, the crop and depth guards, reads without a sync, teardown with pictures pending, the refusals with a
 count of open descriptors). AV1 is not in the automated test; the YouTube VP9 to AV1 switch in Chromium is its check.
+
+### Video processing: the blit Chromium 160 clears its surfaces with
+
+Written after 5.0.0 (2026-12-06) and **not yet verified on hardware**: KI-25 lists what has and has not been checked.
+
+From version 160 on, Chromium clears every surface it allocates or imports for a decoder before the first picture goes
+into it (`VaapiVideoDecoder::ClearVASurfaceWithVpp`, commit `d9e60b9bd88`). What it asks of the driver, in order:
+
+1. At start-up, before its sandbox: `VAProfileNone` in `vaQueryConfigProfiles`, `VAEntrypointVideoProc` as its
+   entrypoint, `VA_RT_FORMAT_YUV420` among its RT formats, a config, and surface attributes with a size and formats.
+2. Per decoder: `vaCreateConfig(VAProfileNone, VideoProc)` and `vaCreateContext` with a 0x0 picture size and no
+   surfaces; a 16x16 `VA_RT_FORMAT_YUV420` surface filled with zeros through `vaDeriveImage` (it must come back as
+   NV12), then `vaSyncSurface`.
+3. Per surface: one `VAProcPipelineParameterBuffer` (created once with no data, mapped and rewritten for every blit:
+   the 16x16 surface as source, the target's whole size as output region, both colour standards `None`, an opaque
+   black background, default scaling, no filters), `vaBeginPicture(target)`, `vaRenderPicture`, `vaEndPicture`,
+   `vaSyncSurface(target)`. On the allocation path the surface has just been exported; on the import path it is a
+   pooled dma-buf imported a moment before (the KI-23 path). If any call fails the decoder fails.
+
+Chromium calls none of the `vaQueryVideoProc*` functions. The source is Y = Cb = Cr = 0: the point is memory that
+holds nothing old, not a black picture.
+
+How it is done (`vpp_*` in `rockchip_drv_video.c`, pixels in `src/vpp.c`):
+
+- **A context of its own kind.** `rk_CreateContext` on a VideoProc config claims an `RKVpp` slot (id base
+  `0x05000000`) instead of an `RKContext`: no `mpp_create`, no threads, none of the eight decoder slots.
+  `rk_BeginPicture`, `rk_RenderPicture`, `rk_EndPicture` and `rk_DestroyContext` look the id up as an `RKVpp` first
+  and hand over to `vpp_begin`, `vpp_render`, `vpp_end`, `vpp_destroy`.
+- **The blit runs in `vaRenderPicture`**, once per pipeline buffer and in order, and is finished when the call
+  returns. `vaEndPicture` and `vaSyncSurface` have nothing left to wait for. The pipeline buffer is copied before it
+  is read (the client rewrites it; a shorter struct from an older libva reads as zeros beyond its end).
+- **What it does:** a rectangle of the source, scaled with nearest neighbour, into a rectangle of the target; NV12
+  and P010 in any pairing (8-bit goes into the high byte of the P010 word, 10-bit gives its high byte); the picture
+  outside the output region gets the background colour when the pipeline names an opaque one, for the first blit of
+  a picture only. `src/vpp.h` states the sample mapping exactly, and `tests/vpp-blit-test.c` holds it to that.
+- **Where the pixels are.** On the board a surface's buffer is uncached (write-combined) memory, by the sources: the
+  driver's own buffers come from MPP's default heap, which is `system-uncached` on these kernels (the decoder's own
+  frames are in the cached one, which is why the decode copy reads fast), and a client's buffer usually comes from
+  the GPU driver. Rows written to such a mapping go out at full speed; every read from it goes to memory. So
+  `scale_plane` only writes the target, a whole row at a time, and reads each source row it uses once, in one piece.
+  A row that is needed again is kept in ordinary memory: Chromium's 16x16 clear of a 2160-row picture builds 16 rows
+  and writes 2160. `tests/vpp-blit-test.c` fails a blit that reads its destination back, which no other check here
+  would notice. What a clear costs on a board has not been measured (KI-25).
+- **What it refuses,** each with its status and without touching the target: filters (`UNSUPPORTED_FILTER`);
+  rotation, mirroring, blending, additional outputs and a conversion between two colour standards or ranges
+  (`UNIMPLEMENTED`); a region that is empty or leaves the picture, and the target as its own source
+  (`INVALID_PARAMETER`); a missing surface; a buffer that is no pipeline; calls out of order. A request is never run
+  with part of it dropped. The three capability queries (libva's `vtable_vpp`) answer the same: no filters, NV12 and
+  P010, 16x16 to the largest surface the driver creates.
+- **The target's decode state is left alone:** `gen`, `ctx_id`, `decoded` and `pre_exported` do not change. A surface
+  Chromium exported and then cleared is still "exported before its first decode" when the decoder gets it, which is
+  what makes the context an importer for the AV1 start window, pacing and the write fence; and `vaSyncSurface` on a
+  cleared surface returns at once instead of waiting for a decode that was never started.
+- **Surfaces in use:** a decode still in flight on the source or the target is waited for first (`rk_sync_wait`), and
+  a frame MPP still holds for either (zero-copy) is copied into the surface's own buffer, which is what a blit reads
+  and writes. Each buffer is held with `mpp_buffer_inc_ref` for the blit, read under its surface's lock; two surface
+  locks are never held together and none while pixels move.
+- **Buffers the client holds** (imported, or exported before decoding) may be read by the GPU while the blit writes.
+  The write waits for the buffer's fences with `poll(POLLOUT)` for at most 100 ms (`VPP_READER_MS`) and then goes
+  ahead, logging that it did: Chromium holds its VA lock across the call, so an unbounded wait could hold up every
+  decoder of the process. `DMA_BUF_IOCTL_SYNC` START is not called for the write (on arm64 it only waits, without a
+  bound); END is, for an imported target, as for the decode copy. An imported source is read between a bounded
+  `poll(POLLIN)` and START/END for reading.
+- **Who is offered it.** `vpp_offered()`: the client is recognised once, in `__vaDriverInit`, by its command line
+  (`--type=gpu-process`, `--utility-sub-type=media.mojom.`: the two markers `h264_client_adds_qp_bd_offset` uses),
+  because Chromium's sandbox closes `/proc` afterwards; a process that cannot read its command line at all is
+  offered it too (libva may unload the driver after Chromium's start-up probe and load it again inside the
+  sandbox). `RKVA_VPP=1` offers it to every client, `0` to none. Where it is not offered, `VAProfileNone` is an
+  unsupported profile and `vtable_vpp` is left as libva made it: the driver behaves as 5.0.0 did. The gate exists
+  because of mpv: its `vavpp` filter starts as soon as a driver has the entrypoint, finds no deinterlacing filter,
+  and passes interlaced frames through, where today mpv falls back to software `bwdif` (KI-20). An entrypoint for
+  everybody needs a deinterlacing filter first.
+
+Checks: `tests/vpp-blit-test.c` (the pixel code, no hardware) and `tests/va-vpp.c` / `.sh` on the board: the menu,
+Chromium's sequence on the allocation and import paths with every byte of every buffer checked, blits against the
+rule in `vpp.h`, the refusals, the queries, many contexts next to eight decoders, two threads, the count of open
+descriptors, the `RKVA_VPP` variants, and `tests/va-import-surfaces.sh` with the clear in its pool stage (decoding
+into cleared surfaces). A Chrome or Chromium of version 160 or newer playing a video is the check that counts.
 
 ### Zero-copy has to be earned (KI-26)
 

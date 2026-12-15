@@ -17,7 +17,9 @@ Releases are triggered by the human maintainer, never autonomously.
    advertised by default since v2.1.3; `RKVA_HIDE_10BIT=1` hides them for a
    client that cannot present P010 and `RKVA_HIDE_AV1=1` hides AV1 (the old
    `RKVA_ADVERTISE_ALL` is gone). Adding or removing a profile is the maintainer's call after
-   hardware soak, never an agent's.
+   hardware soak, never an agent's. `VAProfileNone`, where it is listed, is no codec: it is
+   the video processing entrypoint of invariant 7, on the menu only for the clients
+   `RKVA_VPP` names.
 2. Export stride is 64-aligned (`(width+63)&~63`). 16-align green-screens
    non-16-aligned VP9 widths (2970×2160 reproducer in REPRO.md). The 8-bit
    zero-copy export (since 3.5.0) hands out MPP's own hor_stride, so it is used
@@ -97,6 +99,31 @@ Releases are triggered by the human maintainer, never autonomously.
    the second counted any sync and failed when mpv's screenshot synced the
    surfaces for it).
    `tests/va-kept-handles.c` is the check.
+7. **Video processing (`VAProfileNone` / `VAEntrypointVideoProc`) is a scaled copy
+   for Chromium 160+, and nothing more.** Written 2026-12-06, after 5.0.0; checked
+   without hardware only and NOT yet hardware-verified (KI-25) — the prime rule
+   applies before it is merged or released. Chromium 160 and newer clears every
+   decode surface with a blit from a 16x16 surface of zeros and gives up hardware
+   decoding when a driver cannot do that. Keep these:
+   a pipeline that asks for what the blit does not do (a filter, deinterlacing, a
+   colour or range conversion, rotation, mirroring, blending) is refused, never run
+   with the request dropped, and the capability queries say the same; a blit never
+   changes the target's decode state (`gen`, `ctx_id`, `decoded`, `pre_exported` —
+   the importer rule and vaSyncSurface go by them); a context is an `RKVpp` slot,
+   not an `RKContext` (no decoder slot, no MPP instance, no thread); buffers are
+   held by reference, never two surface locks at once and none while pixels move;
+   the pixel code only writes its target and reads each source row once (surface
+   buffers are uncached mappings on the board: copying "the row above" is free in
+   a test and costs many times the write there; `tests/vpp-blit-test.c` watches it);
+   the wait for the GPU readers of a client-held target is bounded
+   (`VPP_READER_MS`), because Chromium holds its VA lock across the call. The
+   entrypoint is offered to Chromium only (`vpp_offered`, decided once in
+   `__vaDriverInit` because the sandbox closes /proc later): widening it needs a
+   deinterlacing filter first, or mpv's `vavpp` starts and passes interlaced frames
+   through instead of falling back to software (KI-20). Checks:
+   `tests/vpp-blit-test.c` (the pixel code, no hardware) and `tests/va-vpp.sh` (on
+   the board: Chromium's call sequence on both paths, blits, refusals, queries, and
+   `tests/va-import-surfaces.sh` decoding into cleared surfaces).
 
 - **Never write a DRM fourcc as a hex literal, and never blame the GPU stack without Mesa's own error text.** KI-3 lived for three releases because `DRM_FORMAT_GR1616` was typed as `0x36315247` ("GR16", not a format) and nobody ran the failing client with `EGL_LOG_LEVEL=debug`, which names the rejected check in one line. Fourccs go through `RK_FOURCC()`; a "blocked upstream" claim needs the exact refusing function quoted.
 - **A probe that passes is not a frame that displays.** The pre-decode placeholder exports as 8-bit, so mpv's VA-API format probe cannot exercise the 10-bit branch. Prove a path with real decoded frames (import-failure count = 0 in the same run that shows `hwdec-current`).
@@ -148,7 +175,9 @@ Client notes:
   enums, and `VAProfileH264` is equally absent while H.264 demonstrably works.
 - **Chromium**: builds on the VA-API route use this driver (HEVC may need
   `--enable-features=PlatformHEVCDecoderSupport`); builds that decode through
-  libv4l-rkmpp (V4L2 plug-in → MPP) do not (KI-6).
+  libv4l-rkmpp (V4L2 plug-in → MPP) do not (KI-6). From version 160 on (beta
+  since 2026-12, stable planned 2027-01-05) it needs the video processing
+  entrypoint to decode in hardware at all (invariant 7, KI-25): 5.0.0 has none.
 - **Jellyfin web** gates 10-bit direct play on `canPlayType("hvc1.2.4.L123/L153")` and
   MediaCapabilities, so what each browser answers decides direct play vs transcode.
   Its 8-bit probe `hvc1.1.L120` is malformed and fails everywhere; the
@@ -180,6 +209,10 @@ Client notes:
   default 0). `pace:` log lines: on/off per context, one summary per 600 paced
   pictures, any wait that hit the cap ("not decoded after"), each start-window picture and the window's total
   EndPicture time ("start window done").
+  `RKVA_VPP=auto|1|0` (video processing: unset or `auto` = offered to Chromium, recognised by command line, and to a
+  process that cannot read its command line; `1` = every client, which the tests use; `0` = nobody, the menu of 5.0.0).
+  `vpp:` log lines: the decision at driver load ("video processing offered ..."), one line per blit with its time,
+  and every refusal with its reason.
 
 ## Workflow
 - Development on feature branches; `main` is released truth.
