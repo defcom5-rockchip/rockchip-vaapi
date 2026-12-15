@@ -350,6 +350,13 @@ rule in `vpp.h`, the refusals, the queries, many contexts next to eight decoders
 descriptors, the `RKVA_VPP` variants, and `tests/va-import-surfaces.sh` with the clear in its pool stage (decoding
 into cleared surfaces). A Chrome or Chromium of version 160 or newer playing a video is the check that counts.
 
+**Blits and the zero-copy evidence (KI-26).** A blit gives the zero-copy rule no evidence: it does not count as
+reading its source through an image (`zc_image_locked`), nor as rendering into its target again (`zc_verdict_locked`).
+Today that is exact, not a shortcut: video processing is offered to Chromium only (`vpp_offered`), and Chromium
+exports each surface once, when its pool is made, so it never earns zero-copy. Before video processing is offered
+to any other client, `vpp_settle()` must report both: the source like `vaDeriveImage`, the target as a surface
+rendered into again.
+
 ### Zero-copy has to be earned (KI-26)
 
 With zero-copy an exported handle is MPP's buffer of **one** picture, not the surface's storage: when the client

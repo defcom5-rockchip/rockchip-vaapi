@@ -120,7 +120,10 @@ Releases are triggered by the human maintainer, never autonomously.
    entrypoint is offered to Chromium only (`vpp_offered`, decided once in
    `__vaDriverInit` because the sandbox closes /proc later): widening it needs a
    deinterlacing filter first, or mpv's `vavpp` starts and passes interlaced frames
-   through instead of falling back to software (KI-20). Checks:
+   through instead of falling back to software (KI-20). Widening it also needs
+   the blit to feed the zero-copy evidence (source read as an image, target
+   rendered into again; docs/DEVELOPMENT.md): Chromium never earns zero-copy,
+   so today it does not. Checks:
    `tests/vpp-blit-test.c` (the pixel code, no hardware) and `tests/va-vpp.sh` (on
    the board: Chromium's call sequence on both paths, blits, refusals, queries, and
    `tests/va-import-surfaces.sh` decoding into cleared surfaces).
