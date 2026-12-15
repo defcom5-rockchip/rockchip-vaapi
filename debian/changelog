@@ -1,3 +1,45 @@
+rockchip-vaapi (5.5.0-1) resolute; urgency=medium
+
+  * Release 5.5.0 Number Nine "Imagine 128" (5.0.0's name, kept): hardware
+    video in Chrome and Chromium 160 and newer, and mpv's
+    --vo=dmabuf-wayland shows 8-bit pictures in order again.
+  * Chrome and Chromium 160 (stable from 2027-01-05) clear every newly
+    allocated decode surface with a VA-API video processing blit and decode
+    in software when the driver has none (KI-25; Chromium commit
+    d9e60b9bd889). The driver now offers VAProfileNone /
+    VAEntrypointVideoProc to Chromium only: a scaled copy between NV12 or
+    P010 pictures. A pipeline that asks for anything else (a filter,
+    deinterlacing, a colour or range conversion, rotation, mirroring,
+    blending) is refused. Other clients see the same profile list as with
+    5.0.0: offered to them, mpv's vavpp would start and pass interlaced
+    frames through instead of deinterlacing in software (KI-20); RKVA_VPP
+    changes the choice. Measured on an Orange Pi 5 Plus with the test build
+    of this change and Chrome Beta 160.0.8195.7: with 5.0.0 the browser
+    decodes in software (0 decoder interrupts, 40 % of frames dropped at
+    4K60 AV1); with the blit it decodes in hardware on both of its buffer
+    paths, VP9 and AV1, 8-bit, and 10-bit VP9 on the export path; 403 clears
+    in 10 runs, none refused. A 4K clear takes about 1.4 ms on a big core and
+    up to five times that on a small one; no effect on dropped frames or on
+    the start time was measured.
+  * Zero-copy has to be earned (KI-26). With zero-copy an exported handle is
+    MPP's buffer of one picture: a client that keeps the handle and shows the
+    surface's later pictures through it shows them out of order. mpv's
+    --vo=dmabuf-wayland does that with its first 15 pictures after every seek
+    and reconfiguration, and up to 5.0.0 that turned zero-copy on. Zero-copy
+    now comes on only for a decoder whose client exports and syncs each
+    picture it shows (Firefox, mpv's other video outputs, FFmpeg, VLC), and
+    goes off again when pictures are missed. Measured on the same board with
+    the test build: a 4K60 HEVC picture-order test through
+    --vo=dmabuf-wayland in order with mpv 0.42 as released and with the fixed
+    build that keeps zero-copy on; Firefox 162 AV1, VP9 and H.264 with
+    zero-copy on and the picture right by eye. tests/va-kept-handles.c is the
+    check: on the board 1 failure left against 34 with 5.0.0 (a surface whose
+    last decode was a hidden VP8 frame, the same on 5.0.0).
+  * Vendor string: Rockchip MPP VA-API Driver 5.5.0 Number Nine "Imagine 128"
+    (defcom5).
+
+ -- defcom5-rockchip <286489597+defcom5-rockchip@users.noreply.github.com>  Tue, 15 Dec 2026 20:22:35 +0000
+
 rockchip-vaapi (5.0.0-1) resolute; urgency=medium
 
   * Release 5.0.0 Number Nine "Imagine 128": AV1 in Chrome no longer
