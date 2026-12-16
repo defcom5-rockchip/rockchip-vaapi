@@ -602,9 +602,11 @@ processing entrypoint of 5.5.0, for Chromium 160, KI-25, is a scaled copy with n
 only.)
 mpv 0.41 does not deinterlace by default; with `--deinterlace=yes` (or `auto`) it tries `vavpp`, logs that it failed, and
 falls back to downloading the frame and running `bwdif` in software, which works at a copy per frame (`hwdec=vaapi-copy`
-avoids the detour). Do not set `RKVA_VPP=1` for mpv: by mpv's code (`vf_vavpp.c` and `f_auto_filters.c`, 0.41; not
-tried) `vavpp` then starts, finds no deinterlacing filter, and passes interlaced frames through as they are, with no
-fall-back to `bwdif`. Chromium and Chrome never reach the driver with interlaced H.264: their own decoder refuses it and
+avoids the detour). Do not set `RKVA_VPP=1` for mpv: by mpv's code (`vf_vavpp.c` and `f_auto_filters.c`, 0.41) `vavpp` then starts, finds
+no deinterlacing filter, and passes interlaced frames through as they are, with no fall-back to `bwdif`. Tried on the
+board on 2026-12-07 with the test build of the entrypoint and mpv 0.42 on an interlaced 1080i H.264 clip: the driver
+logged one video processing context and no blits, `bwdif` was not used and mpv's CPU load fell from about 185 % to 36 %,
+so the frames went to the screen as decoded (by the logs; no comb lines were visible in the one frame grabbed). Chromium and Chrome never reach the driver with interlaced H.264: their own decoder refuses it and
 they decode in software, as before. Firefox should decode it in hardware now and show it weaved, as it showed the software
 decode before (not measured).
 
