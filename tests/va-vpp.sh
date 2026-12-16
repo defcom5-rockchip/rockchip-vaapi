@@ -22,10 +22,18 @@
 #   VPP_NO_IMPORT=1      leave step 4 out
 #   CC                   compiler (default cc)
 #
-# Expected: every check line "ok", "PASS: 0 failures" after each run and "ALL PASS" at the end, exit status 0.  What
-# a run could not check is named after "not run:" on its PASS line and again on the last line.  With the 5.0.0
-# driver, which has no video processing: the first run stops at "FAIL: VAProfileNone is not listed", the second
-# fails the same way, the two "not offered" runs pass; "SOME CHECKS FAILED", exit status 1.
+# Expected: every check line "ok", "PASS: 0 failures" after each run and "ALL PASS" at the end, exit status 0; on the
+# board one line fails (below).  What a run could not check is named after "not run:" on its PASS line and again on
+# the last line.  With the 5.0.0 driver, which has no video processing: the first run stops at "FAIL: VAProfileNone
+# is not listed", the second fails the same way, the two "not offered" runs pass; "SOME CHECKS FAILED", exit status 1.
+#
+# On the board (RK3588, real MPP) one line fails, in the RKVA_VPP=1 run only: "open file descriptors: 9 before, 10
+# after" (2026-12-07 and 2026-12-16, KNOWN-ISSUES KI-25), so the script ends "SOME CHECKS FAILED", exit status 1.  The
+# extra descriptor is MPP's log socket: MPP logs through syslog, the first decoder of the process opens the socket and
+# it stays open.  va-vpp counts right after vaInitialize, before any decoder exists; the other three runs make no
+# decoder and pass the count.  It is not a leak of the driver, but while that line fails a real leak can hide behind
+# it: every other line must pass, and a count that grows by more than one is a leak.  (A fix for the test: take the
+# first count after one decoder has been made and destroyed, or leave sockets out of it.)
 set -eu
 here=$(cd "$(dirname "$0")/.." && pwd)
 work=${1:-/dev/shm/va-vpp-test}
