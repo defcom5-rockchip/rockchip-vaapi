@@ -46,6 +46,12 @@ Key features:
   so the GPU, the compositor and the display controller wait for the copy instead of showing a band of the previous
   picture in demanding AV1 scenes (v5.0.0 "Imagine 128", KI-16; measured in Chrome, Chromium takes the same path but
   was not run; needs the kernel's `vgem` module)
+- Hardware decode in Chrome and Chromium 160 and newer, which clear every decode surface through VA-API video
+  processing and decode in software when a driver has none: the driver offers `VAProfileNone` /
+  `VAEntrypointVideoProc`, a scaled copy between NV12 and P010 surfaces with no filters, to Chromium only (v5.5.0
+  "Imagine 128", KI-25; measured with Chrome Beta 160, Chromium 160 was not run)
+- 8-bit zero-copy has to be earned: it comes on only for a client that exports and syncs each picture it shows, so
+  mpv's `--vo=dmabuf-wayland`, which keeps its export handles, shows its pictures in order again (v5.5.0, KI-26)
 - Compatible with Firefox 128+ (VA-API PDM path, RDD process)
 - Implements the full VA-API 1.20 vtable (`__vaDriverInit_1_20`)
 
@@ -53,14 +59,14 @@ Key features:
 
 | SoC | Board (tested) |
 |-----|---------------|
-| RK3588 | Orange Pi 5 Plus (5.0.0: tested on Plaid Pi Plus 7.5, 4.5.0 on 7.0, Mesa Panthor; earlier releases: a forum tester, Armbian vendor kernel); Rock 5B (should work) |
-| RK3588S | Orange Pi 5B (tested up to 4.0.0, every number in this README outside the 4.5.0 and 5.0.0 checks; 4.5.0 and 5.0.0 have not run on the 5B or with Arm's Mali driver); Orange Pi 5, Rock 5A / 5C (should work) |
+| RK3588 | Orange Pi 5 Plus (5.5.0: tested on a Plaid Pi Plus 8.0 test image, 5.0.0 on Plaid Pi Plus 7.5, 4.5.0 on 7.0, Mesa Panthor; earlier releases: a forum tester, Armbian vendor kernel); Rock 5B (should work) |
+| RK3588S | Orange Pi 5B (tested up to 4.0.0, every number in this README outside the 4.5.0, 5.0.0 and 5.5.0 checks; 4.5.0, 5.0.0 and 5.5.0 have not run on the 5B or with Arm's Mali driver); Orange Pi 5, Rock 5A / 5C (should work) |
 | RK3576 | Untested (its decoder has AV1, but this driver's AV1 path has only run on RK3588) |
 | RK356x | Untested; no AV1 decoder |
 
 Kernel: a Rockchip vendor (BSP) kernel with MPP — `/dev/mpp_service` must exist. Tested on Armbian's vendor branch
-(6.1.189-vendor-rk35xx; 4.5.0 and 5.0.0 on 6.1.191-vendor-rk35xx, 5.0.0 with a `vgem` module built from that kernel's
-source); earlier releases also on ubuntu-rockchip 6.1.0-1027. Mainline kernels (Armbian current/edge)
+(6.1.189-vendor-rk35xx; 4.5.0, 5.0.0 and 5.5.0 on 6.1.191-vendor-rk35xx, 5.0.0 with a `vgem` module built from that
+kernel's source); earlier releases also on ubuntu-rockchip 6.1.0-1027. Mainline kernels (Armbian current/edge)
 decode through V4L2 and have no MPP; this driver does not apply there.
 
 ## Supported codecs
@@ -97,10 +103,11 @@ them correctly — see [KNOWN-ISSUES](KNOWN-ISSUES.md) for the full story.
 > 10-bit near-black — see KI-11 for the fixes.
 >
 > **Chrome and Chromium 160 and newer** clear every decode surface through VA-API video processing before they use
-> it, and stop decoding in hardware when a driver has none: releases up to 5.0.0 have none. The source after 5.0.0
-> has the entrypoint they ask for (`VAProfileNone` / `VAEntrypointVideoProc`: a scaled copy between surfaces, no
-> filters, offered to Chromium only; `RKVA_VPP` below). It is checked without hardware only and has not yet run under
-> a Chrome 160 — see [KI-25](KNOWN-ISSUES.md) for what is and is not verified.
+> it, and stop decoding in hardware when a driver has none: releases up to 5.0.0 have none. 5.5.0 has the entrypoint
+> they ask for (`VAProfileNone` / `VAEntrypointVideoProc`: a scaled copy between surfaces, no filters, offered to
+> Chromium only; `RKVA_VPP` below). On an Orange Pi 5 Plus Chrome Beta 160 decodes VP9 and AV1 in hardware with
+> 5.5.0, on both of its buffer paths, and in software with 5.0.0; Chromium 160 was not run. Chrome 160's stable
+> release is planned for 2027-01-05 — see [KI-25](KNOWN-ISSUES.md) for what is and is not verified.
 
 ### AV1
 
@@ -123,8 +130,8 @@ Releases are named after Number Nine's graphics cards, first its Pepper boards, 
 1980s — this driver's whole job is handing video work to a co-processor. 3.0.0 was "Plaid Number Nine"; 3.5.0 was
 "Pepper SGT", after the board of that name (1987: a TMS34010 beside an Intel 82786, 1–4 MB, ISA); 4.0.0 and 4.5.0 were
 "Pepper Pro", after the series that followed it (Pepper Pro 1024, 1280 and 1600, 1988–1990, TMS34010; the 1024 shipped
-with 1.5–2 MB in ISA and MCA versions). 5.0.0 is "Imagine 128", after Number Nine's card of 1994, generally called the
-first 128-bit graphics card. The name is a tribute; this project is not affiliated with or endorsed by Number Nine or
+with 1.5–2 MB in ISA and MCA versions). 5.0.0 and 5.5.0 are "Imagine 128", after Number Nine's card of 1994, generally
+called the first 128-bit graphics card. The name is a tribute; this project is not affiliated with or endorsed by Number Nine or
 the successors to its assets.
 
 ## Dependencies
@@ -317,7 +324,7 @@ Since 3.5.0 a client that takes a new handle for each picture (Firefox, mpv `hwd
 keeps it until the surface is reused (`RKVA_ZERO_COPY=0` turns this off). Chromium, vaapi-copy and ffmpeg's download
 path keep the copy. So does a client that keeps the handles it was given (mpv `--vo=dmabuf-wayland`): up to 5.0.0 it
 was taken for the first kind after its first few pictures and showed pictures out of order
-([KI-26](KNOWN-ISSUES.md)). After 5.0.0 zero-copy has to be earned: a picture counts when the client both exported
+([KI-26](KNOWN-ISSUES.md)). From 5.5.0 zero-copy has to be earned: a picture counts when the client both exported
 and synced it (`vaExportSurfaceHandle` and `vaSyncSurface`, in either order) before reusing its surface, and did
 not read it through `vaDeriveImage` or `vaGetImage`; 32 such
 pictures in a row, plus one per surface, turn zero-copy on, and each picture that does not count takes as much off
@@ -357,7 +364,7 @@ unless a value is listed.
 | `RKVA_PACE_START=n` (0–64, or `all`) | 25 | shown pictures a new decoder decodes before vaEndPicture returns; `all` = every picture | start/switch flicker vs dropped frames |
 | `RKVA_PACE_START_MS=n` (≤ 10000) | 0 | the start window also lasts at least this long | slow starts |
 | `RKVA_FENCE=auto`/`off` | auto | AV1: a dma-buf write fence on each buffer the client holds (Chrome/Chromium import theirs), signalled when the picture has landed, so GPU and compositor wait for the copy; needs the kernel's `vgem` module loaded before the browser starts (`modprobe vgem`); unset or empty, `auto`, `vgem`, `1`, `on`, `yes` = on; `off`, `0`, `no` = the 4.5.0 behaviour (anything else is logged and means off) | AV1 flicker in demanding scenes (KI-16) |
-| `RKVA_VPP=auto`/`1`/`0` | auto | the video processing entrypoint (`VAProfileNone` / `VideoProc`: a scaled copy between NV12/P010 surfaces, no filters), which Chrome/Chromium 160 and newer need to decode in hardware (KI-25; after 5.0.0, not yet verified on hardware): unset or `auto` = offered to Chromium only (recognised by its command line when the driver is loaded) and to a process that cannot read its own command line; `1`, `on`, `yes` = offered to every client; `0`, `off`, `no` = to none, the menu of 5.0.0 (anything else is logged and means `auto`) | `1`: a Chromium the driver does not recognise (`--in-process-gpu`), or a client of your own. Not for mpv: its `vavpp` deinterlacer would start and pass interlaced frames through (KI-20) |
+| `RKVA_VPP=auto`/`1`/`0` | auto | the video processing entrypoint (`VAProfileNone` / `VideoProc`: a scaled copy between NV12/P010 surfaces, no filters), which Chrome/Chromium 160 and newer need to decode in hardware (KI-25; from 5.5.0, measured with Chrome Beta 160): unset or `auto` = offered to Chromium only (recognised by its command line when the driver is loaded) and to a process that cannot read its own command line; `1`, `on`, `yes` = offered to every client; `0`, `off`, `no` = to none, the menu of 5.0.0 (anything else is logged and means `auto`) | `1`: a Chromium the driver does not recognise (`--in-process-gpu`), or a client of your own. Not for mpv: its `vavpp` deinterlacer would start and pass interlaced frames through (KI-20) |
 | `RKVA_AV1_NO_DEFER` | off | never use MPP's deferred refresh (always re-decode) | to compare with other MPP builds |
 | `RKVA_RGA_P010=0` / `RKVA_RGA_COPY=1` | RGA for 10-bit, CPU for 8-bit | choose the copy engine | RGA problems |
 | `RKVA_AV1_WRITER_DEBUG=1`/`2`, `RKVA_DUMP_AV1=file` | off | AV1 bit-writer warnings / dump the stream sent to MPP | AV1 stream problems |

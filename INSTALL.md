@@ -54,10 +54,10 @@ fence off.
 ## Option A: Install from Debian package (recommended)
 
 ```bash
-sudo apt install ./rockchip-vaapi_5.0.0-1_arm64.deb
+sudo apt install ./rockchip-vaapi_5.5.0-1_arm64.deb
 ```
 
-**Upgrading from 3.x, 4.0.0 or 4.5.0:** the same command. If an image holds the package (`apt-mark showhold` lists it), add
+**Upgrading from 3.x, 4.0.0, 4.5.0 or 5.0.0:** the same command. If an image holds the package (`apt-mark showhold` lists it), add
 `--allow-change-held-packages`. Your environment answer (below) carries over; `sudo dpkg-reconfigure rockchip-vaapi`
 changes it.
 
@@ -84,7 +84,8 @@ The package sets `LIBVA_DRIVER_NAME`, `LIBVA_DRIVERS_PATH`, `MOZ_DISABLE_RDD_SAN
 `MOZ_X11_EGL=1` system-wide by default (`/etc/environment.d/60-rockchip-vaapi.conf`, `/etc/profile.d/rockchip-vaapi.sh`).
 `MOZ_DISABLE_RDD_SANDBOX=1` turns off the sandbox of Firefox's media process for every user. To opt out:
 `sudo dpkg-reconfigure rockchip-vaapi` and answer No.
-To uninstall: `sudo apt remove rockchip-vaapi`, and `sudo rm /etc/modules-load.d/vgem.conf` if you added it for 5.0.0.
+To uninstall: `sudo apt remove rockchip-vaapi`, and `sudo rm /etc/modules-load.d/vgem.conf` if you added it for the
+write fence (5.0.0 and later).
 
 ## Option B: Build and install from source
 
@@ -103,8 +104,8 @@ make
 
 On a release without a `librga-dev` package (Ubuntu 26.04 "resolute" at the time of writing): unpack the headers from the
 librga source, write a `librga.pc` whose `Cflags` points at them and whose `Libs` is `-l:librga.so.2` (or pass
-`RGA_CFLAGS=… RGA_LIBS=-l:librga.so.2` to make), and build the package with `dpkg-buildpackage -d`; the 4.0.0, 4.5.0 and 5.0.0 .debs were
-built that way, with the same linkage a `librga-dev` build gives.
+`RGA_CFLAGS=… RGA_LIBS=-l:librga.so.2` to make), and build the package with `dpkg-buildpackage -d`; the 4.0.0, 4.5.0,
+5.0.0 and 5.5.0 .debs were built that way, with the same linkage a `librga-dev` build gives.
 
 Expected output: `rockchip_drv_video.so` in the project root. Without `librga-dev` the
 build stops with a message; `make RGA=no` builds without the RGA paths (10-bit is then
@@ -130,7 +131,7 @@ sudo install -m 755 rockchip_drv_video.so /your/path/rockchip_drv_video.so
 tar --exclude='rockchip-vaapi/debian' \
     --exclude='rockchip-vaapi/*.so' \
     --exclude='rockchip-vaapi/src/*.o' \
-    -czf rockchip-vaapi_5.0.0.orig.tar.gz rockchip-vaapi/
+    -czf rockchip-vaapi_5.5.0.orig.tar.gz rockchip-vaapi/
 
 # Build binary package
 cd rockchip-vaapi
@@ -217,6 +218,14 @@ Add your user to the `video` and `render` groups:
 sudo usermod -aG video,render $USER
 ```
 Then log out and back in (or use `newgrp video`).
+
+**Chrome or Chromium 160 or newer decodes in software**
+From version 160 these browsers clear every decode surface through VA-API video processing and give up hardware
+decoding when the driver has none; 5.5.0 is the first release that has it (KNOWN-ISSUES KI-25; `vainfo` prints the
+driver version). The driver offers it to Chromium only, recognised by the command line of the process that loads
+the driver. A Chromium that runs its GPU code inside the browser process (`--in-process-gpu`, `--single-process`) is
+not recognised: start it with `RKVA_VPP=1`. With `RK_VAAPI_LOG` set, the log says at load
+`vpp: video processing offered` or `not offered`, and why.
 
 **No frames decoded / black screen**
 Enable verbose logging by setting `RK_VAAPI_LOG` to a file path:
