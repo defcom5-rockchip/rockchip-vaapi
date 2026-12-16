@@ -66,7 +66,7 @@ Key features:
 
 Kernel: a Rockchip vendor (BSP) kernel with MPP — `/dev/mpp_service` must exist. Tested on Armbian's vendor branch
 (6.1.189-vendor-rk35xx; 4.5.0, 5.0.0 and 5.5.0 on 6.1.191-vendor-rk35xx, 5.0.0 with a `vgem` module built from that
-kernel's source, 5.5.0 with Plaid Pi Plus 8.0's build of it, which has `vgem` and loads it at boot); earlier releases
+kernel's source, 5.5.0 with a Plaid Pi Plus 8.0 test image's kernel: 8.0's with one Ethernet fix, which has `vgem` and loads it at boot); earlier releases
 also on ubuntu-rockchip 6.1.0-1027. Mainline kernels (Armbian current/edge)
 decode through V4L2 and have no MPP; this driver does not apply there.
 
@@ -225,13 +225,15 @@ parameter sets and slice rewrites, the 10-bit export lanes, the profile advertis
 test tooling, the write fence, the video processing entrypoint and the earned zero-copy rule, through release 5.5.0 — was designed and implemented with **Claude**, Anthropic's
 AI model: **Claude Opus 5.5**, **Claude Fable 5.2** and **Claude Fable 5.1** in the current work, Opus 5
 and Fable 5 earlier, each credited per commit in the `Co-Authored-By` trailers. **defcom5-rockchip** set the
-design constraints, reviewed every change and ran the tests and measurements on real hardware (for 4.5.0, 5.0.0 and 5.5.0,
-scripted runs that Claude drove over SSH on the maintainer's Orange Pi 5 Plus):
+design constraints and decided what shipped; up to 5.0.0 they also reviewed the changes and ran the tests and
+measurements on real hardware (for 4.5.0 and 5.0.0, scripted runs that Claude drove over SSH on the maintainer's
+Orange Pi 5 Plus). For 5.5.0 Claude ran the board tests over SSH on that board and Claude review agents checked the
+code, the claims, the package, the public text and the build's provenance, with a second round on the fixes. The tests:
 the Fluster conformance suites and the release measurements on the Orange Pi 5B (RK3588S, Arm's
 Mali driver, libmali g24p0); the players (Firefox, Chromium, Chrome, mpv) on the 5B and, since
 the Plaid Pi 6.5 image, on the Orange Pi 5 Plus (RK3588) with Mesa Panthor. Each release's
-`evidence/` folder holds the runs, and four separate review agents (also Claude) go over the
-code, the claims, the integration and the docs before a release.
+`evidence/` folder holds the runs, and separate review agents (also Claude) go over the code, the claims, the
+integration and the docs before a release (five for 5.5.0, plus a second round).
 
 The base driver this fork started from (woodyst/rockchip-vaapi, April 2026: the VA-API vtable,
 the MPP plumbing, the H.264 parameter-set reconstruction and the H.264 bit writer) was written by
@@ -277,7 +279,8 @@ This fork (`defcom5-rockchip/rockchip-vaapi`) builds on the base driver above, a
 These fork additions were developed with the assistance of **Claude (Opus 5.5, Fable 5.2, Fable 5.1, Fable 5 and Opus 5)** and were
 reviewed, tested, and validated on real hardware — **Orange Pi 5B (RK3588S)**, Arm's Mali driver (libmali g24p0) and, earlier, panfork
 Mesa 23, Firefox 154 VA-API; for 4.5.0, 5.0.0 and 5.5.0 the **Orange Pi 5 Plus (RK3588)** with Mesa Panthor — by **defcom5-rockchip** (for 4.5.0, 5.0.0 and 5.5.0,
-scripted runs that Claude drove over SSH on the maintainer's board). (The base-driver validation credit
+scripted runs that Claude drove over SSH on the maintainer's board; 5.5.0's changes were checked by Claude review
+agents and defcom5-rockchip decided what shipped). (The base-driver validation credit
 above belongs to Eduardo García-Mádico Portabella; it does not cover these fork additions.)
 
 ## License and attribution
@@ -337,7 +340,8 @@ was taken for the first kind after its first few pictures and showed pictures ou
 and synced it (`vaExportSurfaceHandle` and `vaSyncSurface`, in either order) before reusing its surface, and did
 not read it through `vaDeriveImage` or `vaGetImage`; 32 such
 pictures in a row, plus one per surface, turn zero-copy on, and each picture that does not count takes as much off
-the credit again.
+the credit again. A client that syncs a picture before it exports it (FFmpeg's DRM mapping, VLC) still gets that
+picture copied at the sync, as with 5.0.0.
 `RKVA_SYNC_POLL=1` brings back the 1 ms polling vaSyncSurface of 3.0.0 instead of the per-decoder output thread
 (AV1 pacing, below, then polls too).
 AV1 pictures go to MPP from a per-decoder thread, so vaEndPicture returns before the picture is decoded. A client that

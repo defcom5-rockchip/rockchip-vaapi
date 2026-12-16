@@ -861,8 +861,9 @@ VP9 on the export path; 403 clears in 10 runs, none refused.
   pictures. Without a browser, `tests/va-vpp` pinned with `taskset` clears a 4K NV12 surface in about 1.4 ms on a big
   core (2304 MHz) and in five times that on a small one (1800 MHz); which core a browser's clear ran on was not
   recorded.
-- *Start time.* The AV1 decoder's start window (its first 25 shown pictures) took 820 to 868 ms with Chrome 160 and
-  the blit, 822 to 845 ms with Chrome 158 the same day: no change beyond the spread.
+- *Start time.* The AV1 decoder's start window (its first 25 shown pictures) took 767 to 868 ms with Chrome 160 and
+  the blit, 809 to 845 ms with Chrome 158 the same day (runs with and without an AV1 lead-in): no change beyond the
+  spread.
 - *Dropped frames.* In the hardest AV1 scenes (six minutes: a VP9 lead-in, then AV1 on the import path) Chrome 160
   with the blit dropped 309, 323 and 327 of about 22,210 frames; Chrome 158 dropped 208 and 245 with 5.0.0 and 224
   with the test build. The last clear comes about 2.5 s after the decoder starts, minutes before those scenes, and
@@ -886,7 +887,7 @@ two minutes per run; `evidence/2026-12-16-chrome160-zerocopy/`):
 
 In the three Chrome 160 runs no clear was refused and none had to go ahead after its wait for GPU readers ran out.
 Chrome logged no "Failed to clear VASurface with VPP", which says little: with 5.0.0 it did not print it either (above).
-The 4K NV12 clears took 3.2 ms (VP9, export), 8.6 ms (AV1, export) and 3.6 ms (the import run) at the median, 18.2 ms
+The 4K NV12 clears took 3.2 ms (VP9, export), 7.9 ms (AV1, export) and 3.5 ms (the import run) at the median, 18.2 ms
 the longest. No band of an older picture (KI-16) in any of the five runs; in every run that decoded AV1 the driver's
 log says the write fence found `vgem` (the VP9-only run has no fence line: the fence is for AV1 only).
 
@@ -915,16 +916,19 @@ cannot meet them, because they blit only into whole surfaces that have had no de
   output region outside the picture) the driver gets the target ready: it waits for a decode in flight there, up to
   3 s, and if the target's picture is held with zero-copy it copies it into the surface's own buffer and gives MPP its
   buffer back, which the client may still be showing through the handle it was given. A refused pipeline should leave
-  the target alone. Only a client started with `RKVA_VPP=1` that also earns zero-copy and asks for such a blit can
+  the target alone. Only a non-Chromium client offered video processing (`RKVA_VPP=1`, or a process that cannot read
+  its command line) that also earns zero-copy and asks for such a blit can
   meet it. The fix: check first, then get the target ready.
 - A blit on a surface an AV1 decoder is still decoding into switches off that decoder's start window and pacing: the
   blit waits for the decode the way a client's `vaSyncSurface` does, and the driver takes that for a client that
-  waits for its pictures. Only a client started with `RKVA_VPP=1` that blits from or into pictures still being
+  waits for its pictures. Only a non-Chromium client offered video processing (`RKVA_VPP=1`, or a process that cannot
+  read its command line) that blits from or into pictures still being
   decoded can meet it. The fix: a wait for the blit that does not count as the client's.
 - `vaQuerySurfaceStatus` reports a surface ready only once a picture has been decoded into it (older than 5.5.0). A
   surface that has only had blits never reports ready, so a client that polls `vaQuerySurfaceStatus` instead of
   calling `vaSyncSurface` would wait for ever. Chrome, Chromium, FFmpeg and GStreamer call `vaSyncSurface`; only a
-  client started with `RKVA_VPP=1` that polls can meet it. The fix: ready also for a surface no decoder has used, the
+  non-Chromium client offered video processing (`RKVA_VPP=1`, or a process that cannot read its command line) that
+  polls can meet it. The fix: ready also for a surface no decoder has used, the
   rule `vaSyncSurface` already follows.
 
 **On 5.0.0 and earlier with Chrome or Chromium 160 or newer:** there is no setting that helps; 5.5.0 is the fix.

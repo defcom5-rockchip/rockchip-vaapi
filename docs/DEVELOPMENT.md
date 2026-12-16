@@ -499,7 +499,7 @@ four aspect-override changes, 361 pictures in order, none of 900 pictures zero-c
 order, 829 of 900. The third version, with the rule for images, and the release's code of 5.5.0 ran on the board too
 (KI-26): the same tests in order, Firefox 162 earning zero-copy once 32 + S pictures had been taken (with 5.5.0: 50, 18
 surfaces), and `tests/va-kept-handles.sh` against real MPP with one failure, a surface whose last decode was a hidden
-VP8 frame (`vaSyncSurface` fails, KI-27), the same with 5.0.0.
+VP8 frame (`vaSyncSurface` fails, KI-27); 5.0.0 fails that check too, among 34.
 `tests/va-import-surfaces.c`, stage "no sync", turns zero-copy on (40 pictures synced and exported) before it reads
 an imported surface without a sync.
 
