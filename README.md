@@ -218,10 +218,10 @@ internals, MPP integration details, and how to add support for new codecs.
 
 This fork's driver — the HEVC bitstream assembler, the AV1 path, the per-picture H.264/HEVC
 parameter sets and slice rewrites, the 10-bit export lanes, the profile advertisement and the
-test tooling, the write fence, through release 5.0.0 — was designed and implemented with **Claude**, Anthropic's
+test tooling, the write fence, the video processing entrypoint and the earned zero-copy rule, through release 5.5.0 — was designed and implemented with **Claude**, Anthropic's
 AI model: **Claude Opus 5.5**, **Claude Fable 5.2** and **Claude Fable 5.1** in the current work, Opus 5
 and Fable 5 earlier, each credited per commit in the `Co-Authored-By` trailers. **defcom5-rockchip** set the
-design constraints, reviewed every change and ran the tests and measurements on real hardware (for 4.5.0 and 5.0.0,
+design constraints, reviewed every change and ran the tests and measurements on real hardware (for 4.5.0, 5.0.0 and 5.5.0,
 scripted runs that Claude drove over SSH on the maintainer's Orange Pi 5 Plus):
 the Fluster conformance suites and the release measurements on the Orange Pi 5B (RK3588S, Arm's
 Mali driver, libmali g24p0); the players (Firefox, Chromium, Chrome, mpv) on the 5B and, since
@@ -264,10 +264,15 @@ This fork (`defcom5-rockchip/rockchip-vaapi`) builds on the base driver above, a
   buffers the GPU is still reading, and `evidence/2026-12-03-write-fence/sffence.c`; written by Claude (Fable 5.2 and
   Fable 5.1, the sync-file path and the release by Opus 5.5) in pair sessions under the same division of work. Board
   runs on the Orange Pi 5 Plus in `evidence/2026-12-03-write-fence/`.
+- **Video processing and earned zero-copy (v5.5.0 "Imagine 128")** — the `VAProfileNone`/`VAEntrypointVideoProc`
+  blit offered to Chromium 160 and newer (`src/vpp.c`, `tests/vpp-blit-test.c`, `tests/va-vpp*`), and the rule that a
+  decoder's client earns zero-copy by exporting and syncing every picture it shows (`tests/va-kept-handles*`); written by
+  Claude (Fable 5.2) in pair sessions under the same division of work, the merge and the release by Opus 5.5. Board runs
+  on the Orange Pi 5 Plus in `evidence/2026-12-16-chrome160-zerocopy/`.
 
 These fork additions were developed with the assistance of **Claude (Opus 5.5, Fable 5.2, Fable 5.1, Fable 5 and Opus 5)** and were
 reviewed, tested, and validated on real hardware — **Orange Pi 5B (RK3588S)**, Arm's Mali driver (libmali g24p0) and, earlier, panfork
-Mesa 23, Firefox 154 VA-API; for 4.5.0 and 5.0.0 the **Orange Pi 5 Plus (RK3588)** with Mesa Panthor — by **defcom5-rockchip** (for 4.5.0 and 5.0.0,
+Mesa 23, Firefox 154 VA-API; for 4.5.0, 5.0.0 and 5.5.0 the **Orange Pi 5 Plus (RK3588)** with Mesa Panthor — by **defcom5-rockchip** (for 4.5.0, 5.0.0 and 5.5.0,
 scripted runs that Claude drove over SSH on the maintainer's board). (The base-driver validation credit
 above belongs to Eduardo García-Mádico Portabella; it does not cover these fork additions.)
 
