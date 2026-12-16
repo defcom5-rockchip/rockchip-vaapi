@@ -66,7 +66,8 @@ Key features:
 
 Kernel: a Rockchip vendor (BSP) kernel with MPP — `/dev/mpp_service` must exist. Tested on Armbian's vendor branch
 (6.1.189-vendor-rk35xx; 4.5.0, 5.0.0 and 5.5.0 on 6.1.191-vendor-rk35xx, 5.0.0 with a `vgem` module built from that
-kernel's source); earlier releases also on ubuntu-rockchip 6.1.0-1027. Mainline kernels (Armbian current/edge)
+kernel's source, 5.5.0 with Plaid Pi Plus 8.0's build of it, which has `vgem` and loads it at boot); earlier releases
+also on ubuntu-rockchip 6.1.0-1027. Mainline kernels (Armbian current/edge)
 decode through V4L2 and have no MPP; this driver does not apply there.
 
 ## Supported codecs
@@ -105,9 +106,12 @@ them correctly — see [KNOWN-ISSUES](KNOWN-ISSUES.md) for the full story.
 > **Chrome and Chromium 160 and newer** clear every decode surface through VA-API video processing before they use
 > it, and stop decoding in hardware when a driver has none: releases up to 5.0.0 have none. 5.5.0 has the entrypoint
 > they ask for (`VAProfileNone` / `VAEntrypointVideoProc`: a scaled copy between surfaces, no filters, offered to
-> Chromium only; `RKVA_VPP` below). On an Orange Pi 5 Plus Chrome Beta 160 decodes VP9 and AV1 in hardware with
-> 5.5.0, on both of its buffer paths, and in software with 5.0.0; Chromium 160 was not run. Chrome 160's stable
-> release is planned for 2027-01-05 — see [KI-25](KNOWN-ISSUES.md) for what is and is not verified.
+> Chromium only; `RKVA_VPP` below). Install 5.5.0 before Chrome or Chromium 160 reaches you (Chrome 160's stable
+> release is planned for 2027-01-05): the same package as before, and for AV1 the same `vgem` module as for 5.0.0
+> ([INSTALL.md](INSTALL.md)). A Chromium started with `--in-process-gpu` or `--single-process` is not recognised and
+> needs `RKVA_VPP=1`. On an Orange Pi 5 Plus Chrome Beta 160 decodes 4K VP9 and AV1 in hardware with 5.5.0 and in
+> software with 5.0.0; Chromium 160 was not run, nor H.264 or HEVC in Chrome 160 — see
+> [KI-25](KNOWN-ISSUES.md#ki-25-chromechromium-160-and-newer-need-va-api-video-processing-to-decode-in-hardware-at-all--fixed-in-v550) for what is and is not verified.
 
 ### AV1
 
@@ -329,7 +333,7 @@ Since 3.5.0 a client that takes a new handle for each picture (Firefox, mpv `hwd
 keeps it until the surface is reused (`RKVA_ZERO_COPY=0` turns this off). Chromium, vaapi-copy and ffmpeg's download
 path keep the copy. So does a client that keeps the handles it was given (mpv `--vo=dmabuf-wayland`): up to 5.0.0 it
 was taken for the first kind after its first few pictures and showed pictures out of order
-([KI-26](KNOWN-ISSUES.md)). From 5.5.0 zero-copy has to be earned: a picture counts when the client both exported
+([KI-26](KNOWN-ISSUES.md#ki-26-mpv---vodmabuf-wayland--8-bit-pictures-out-of-order-a-kept-export-handle-and-zero-copy--fixed-in-v550)). From 5.5.0 zero-copy has to be earned: a picture counts when the client both exported
 and synced it (`vaExportSurfaceHandle` and `vaSyncSurface`, in either order) before reusing its surface, and did
 not read it through `vaDeriveImage` or `vaGetImage`; 32 such
 pictures in a row, plus one per surface, turn zero-copy on, and each picture that does not count takes as much off

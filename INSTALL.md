@@ -65,7 +65,14 @@ sudo apt install ./rockchip-vaapi_5.5.0-1_arm64.deb
 
 **Upgrading from 3.x, 4.0.0, 4.5.0 or 5.0.0:** the same command. If an image holds the package (`apt-mark showhold` lists it), add
 `--allow-change-held-packages`. Your environment answer (below) carries over; `sudo dpkg-reconfigure rockchip-vaapi`
-changes it.
+changes it. From 4.5.0 or older, also load `vgem` (above): the write fence needs it since 5.0.0. Browsers and players
+that are running keep the old driver until they are restarted. From 5.0.0 nothing else changes in the installation:
+the same files and environment, your `vgem` setup stays, and `RKVA_VPP` is the one new setting (README).
+
+**Chrome and Chromium 160 and newer** decode in hardware only with 5.5.0 or later (KNOWN-ISSUES KI-25): install it
+before version 160 reaches you (Chrome 160's stable release is planned for 2027-01-05). It is the same package, with
+the same `vgem` step (above) for AV1. A Chromium started with `--in-process-gpu` or `--single-process` needs
+`RKVA_VPP=1` (Troubleshooting, below).
 
 **Which MPP do I need?** Every codec decodes with any `librockchip-mpp1` ≥ 1.5.0. Neither Ubuntu, Debian nor Armbian's
 repository carries it (or `librga2`): on Ubuntu 24.04 both come from the rockchip-multimedia PPA
@@ -74,7 +81,9 @@ and mpv builds), and Plaid Pi images include them. `apt-cache policy librockchip
 early-synced AV1 picture is decoded twice and Firefox cannot keep up, KNOWN-ISSUES KI-14) and clean AV1 last frames in
 Chrome/Chromium (KI-15). The minimum is `1.5.0+git20260805.a8b19653+ds-0ubuntu1~rk1+pd32` (patches in its source
 package); `+pd33` and later also fix the VP9 reset storm (KI-10). `+pd35` (which also applies AV1 film grain) is published for Ubuntu 24.04 and 26.04 at
-https://github.com/defcom5-rockchip/mpp/releases/tag/pd35:
+https://github.com/defcom5-rockchip/mpp/releases/tag/pd35, and `+pd36` (2026-12-09, Ubuntu 26.04 only; the AV1
+decoder idles less in heavy 4K60 scenes), which 5.5.0 was built and tested with, at
+https://github.com/defcom5-rockchip/mpp/releases/tag/pd36:
 `sudo apt install ./librockchip-mpp1_…_arm64.deb` (the release notes give the exact file name for each Ubuntu release
 and how to go back). The package's `Recommends` only hints at this; the proof that the patched
 MPP is in use is the line "deferred refresh available" in an `RK_VAAPI_LOG` log. GStreamer additionally needs
