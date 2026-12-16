@@ -1,0 +1,120 @@
+== build in work-kept
+(cc stand-in: va-kept-handles built on the PC)
+== clips
+-rw-rw-r-- 1 plaid plaid 143024 <date> <time> a-vp9.ivf
+-rw-rw-r-- 1 plaid plaid 376897 <date> <time> h-vp8.ivf
+-rw-rw-r-- 1 plaid plaid 401987 <date> <time> h-vp9.ivf
+== va-kept-handles --expect-zero-copy
+clip a-vp9.ivf: VP9 1920x1080, 8 frames, 0 of them hidden
+clip h-vp9.ivf: VP9 1920x1080, 51 frames, 3 of them hidden
+clip h-vp8.ivf: VP8 1920x1080, 50 frames, 2 of them hidden
+libva info: VA-API version 1.23.0
+libva info: User environment variable requested driver 'rockchip'
+libva info: Trying to open <5.5.0 driver dir>/rockchip_drv_video.so
+libva info: Found init function __vaDriverInit_1_20
+libva info: va_openDriver() returns 0
+VA 1.23 on /dev/dri/renderD128: Rockchip MPP VA-API Driver 5.5.0 Number Nine "Imagine 128" (defcom5)
+== reference: every frame through an export of its own
+mpp: mpp: deprecated block control, use timeout control instead
+mpp: mpp: deprecated block control, use timeout control instead
+mpp: mpp: deprecated block control, use timeout control instead
+== kept: handles kept per surface once 15 are held, forgotten every 60 pictures, never a vaSyncSurface
+mpp: mpp: deprecated block control, use timeout control instead
+  ok:   kept: all 240 pictures right, 180 of them through a kept handle, no handle was MPP's buffer
+== reconfig: the same client; from picture 40 on its handles are forgotten several times with nothing dropped, then it plays on
+mpp: mpp: deprecated block control, use timeout control instead
+  ok:   reconfig (4 surfaces, 30 resets 1 apart): all 220 pictures right, 161 of them through a kept handle, no handle was MPP's buffer
+mpp: mpp: deprecated block control, use timeout control instead
+  ok:   reconfig (4 surfaces, 30 resets 2 apart): all 220 pictures right, 132 of them through a kept handle, no handle was MPP's buffer
+mpp: mpp: deprecated block control, use timeout control instead
+  ok:   reconfig (4 surfaces, 30 resets 3 apart): all 220 pictures right, 103 of them through a kept handle, no handle was MPP's buffer
+mpp: mpp: deprecated block control, use timeout control instead
+  ok:   reconfig (4 surfaces, 20 resets 5 apart): all 220 pictures right, 95 of them through a kept handle, no handle was MPP's buffer
+mpp: mpp: deprecated block control, use timeout control instead
+  ok:   reconfig (4 surfaces, 12 resets 8 apart): all 220 pictures right, 102 of them through a kept handle, no handle was MPP's buffer
+mpp: mpp: deprecated block control, use timeout control instead
+  ok:   reconfig (4 surfaces, 10 resets 10 apart): all 220 pictures right, 100 of them through a kept handle, no handle was MPP's buffer
+mpp: mpp: deprecated block control, use timeout control instead
+  ok:   reconfig (4 surfaces, 4 resets 12 apart): all 220 pictures right, 154 of them through a kept handle, no handle was MPP's buffer
+mpp: mpp: deprecated block control, use timeout control instead
+  ok:   reconfig (4 surfaces, 8 resets 12 apart): all 220 pictures right, 106 of them through a kept handle, no handle was MPP's buffer
+mpp: mpp: deprecated block control, use timeout control instead
+  ok:   reconfig (4 surfaces, 3 resets 13 apart): all 220 pictures right, 164 of them through a kept handle, no handle was MPP's buffer
+mpp: mpp: deprecated block control, use timeout control instead
+  ok:   reconfig (4 surfaces, 7 resets 14 apart): all 220 pictures right, 106 of them through a kept handle, no handle was MPP's buffer
+mpp: mpp: deprecated block control, use timeout control instead
+  ok:   reconfig (4 surfaces, 6 resets 15 apart): all 220 pictures right, 115 of them through a kept handle, no handle was MPP's buffer
+mpp: mpp: deprecated block control, use timeout control instead
+  ok:   reconfig (4 surfaces, 5 resets 20 apart): all 220 pictures right, 130 of them through a kept handle, no handle was MPP's buffer
+mpp: mpp: deprecated block control, use timeout control instead
+  ok:   reconfig (12 surfaces, 5 resets 10 apart): all 220 pictures right, 150 of them through a kept handle, no handle was MPP's buffer
+mpp: mpp: deprecated block control, use timeout control instead
+  ok:   reconfig (12 surfaces, 4 resets 12 apart): all 220 pictures right, 154 of them through a kept handle, no handle was MPP's buffer
+mpp: mpp: deprecated block control, use timeout control instead
+  ok:   reconfig (12 surfaces, 8 resets 13 apart): all 220 pictures right, 99 of them through a kept handle, no handle was MPP's buffer
+== kept+sync: a client that keeps handles and syncs the pictures it exports; a seek every 40 pictures leaves one decoded picture unshown
+mpp: mpp: deprecated block control, use timeout control instead
+  ok:   kept+sync: all 240 pictures right, 150 of them through a kept handle, no handle was MPP's buffer
+== kept, all synced: a client that keeps handles and syncs every picture it shows; a seek every 60 pictures leaves one decoded picture unshown
+mpp: mpp: deprecated block control, use timeout control instead
+  ok:   kept, all synced: all 240 pictures right, 180 of them through a kept handle, no handle was MPP's buffer
+== shot: handles kept, never a vaSyncSurface of its own; every picture shown is then read through vaSyncSurface + vaDeriveImage; reconfigurations with nothing dropped, then seeks
+mpp: mpp: deprecated block control, use timeout control instead
+  ok:   shot+reconfig (4 surfaces, 3 resets 12 apart): all 220 pictures right, 166 of them through a kept handle, no handle was MPP's buffer
+mpp: mpp: deprecated block control, use timeout control instead
+  ok:   shot+reconfig (4 surfaces, 5 resets 12 apart): all 220 pictures right, 142 of them through a kept handle, no handle was MPP's buffer
+mpp: mpp: deprecated block control, use timeout control instead
+  ok:   shot+reconfig (12 surfaces, 4 resets 12 apart): all 220 pictures right, 154 of them through a kept handle, no handle was MPP's buffer
+mpp: mpp: deprecated block control, use timeout control instead
+  ok:   shot+reconfig (12 surfaces, 8 resets 10 apart): all 220 pictures right, 120 of them through a kept handle, no handle was MPP's buffer
+mpp: mpp: deprecated block control, use timeout control instead
+  ok:   shot+reconfig (16 surfaces, 6 resets 12 apart): all 220 pictures right, 128 of them through a kept handle, no handle was MPP's buffer
+mpp: mpp: deprecated block control, use timeout control instead
+  ok:   shot+reconfig (4 surfaces, 3 resets 60 apart): all 220 pictures right, 160 of them through a kept handle, no handle was MPP's buffer
+mpp: mpp: deprecated block control, use timeout control instead
+  ok:   shot+seek: all 240 pictures right, 180 of them through a kept handle, no handle was MPP's buffer
+== export, isolated, dropped, re-earn: export then vaSyncSurface for every picture shown, 4 surfaces
+mpp: mpp: deprecated block control, use timeout control instead
+  ok:   export: all 120 pictures are right (84 through MPP's buffer)
+  ok:   export: zero-copy on after 36 pictures taken (a proof is 36; -1 = never)
+  ok:   isolated: all 40 pictures are right (40 through MPP's buffer)
+  ok:   isolated: one picture never shown did not end zero-copy (40 of the 40 after it through MPP's buffer)
+  ok:   dropped: all 103 pictures are right (22 through MPP's buffer)
+  ok:   dropped: zero-copy ended (17 pictures never shown; none of the last 60 through MPP's buffer)
+  ok:   re-earn: all 60 pictures are right (28 through MPP's buffer)
+  ok:   re-earn: zero-copy back after 32 pictures taken (a proof is 36; -1 = not back)
+== sync 1st: vaSyncSurface then export for every picture, 80 pictures
+mpp: mpp: deprecated block control, use timeout control instead
+  ok:   sync 1st: all 80 pictures are right (0 through MPP's buffer)
+== no sync: export and never a vaSyncSurface for every picture, 80 pictures
+mpp: mpp: deprecated block control, use timeout control instead
+  ok:   no sync: all 80 pictures are right (0 through MPP's buffer)
+  ok:   no sync: never MPP's buffer
+== parked: 10 pictures taken, one left in a spare surface, 110 more taken
+mpp: mpp: deprecated block control, use timeout control instead
+  ok:   parked: all 120 pictures are right (47 through MPP's buffer)
+  ok:   parked: zero-copy on 63 pictures after the parked one (its age limit is 64; a negative number = never)
+== destroy: 50 pictures taken, one decoded into a spare surface that is destroyed unexported, 12 more
+mpp: mpp: deprecated block control, use timeout control instead
+  ok:   destroy: all 12 pictures are right (0 through MPP's buffer)
+  ok:   destroy: zero-copy was on and went off with the picture that was destroyed unexported
+== screenshot: export then vaSyncSurface for every picture; after 100, every 25th also read through vaDeriveImage
+mpp: mpp: deprecated block control, use timeout control instead
+  ok:   screenshot: all 100 pictures are right (100 through MPP's buffer)
+  ok:   screenshot: 4 screenshots did not end zero-copy (100 of 100 pictures through MPP's buffer)
+== hidden: h-vp9.ivf, 3 of 51 frames hidden; 150 pictures, the shown ones exported and synced
+mpp: mpp: deprecated block control, use timeout control instead
+  ok:   hidden: all 141 pictures are right (105 through MPP's buffer)
+  ok:   hidden: zero-copy came on (after 36 pictures taken; -1 = never) and stayed on through 9 hidden pictures (0 shown pictures after it came on were copies)
+== hidden reuse: h-vp9.ivf; the shown picture before each hidden one left untaken in a spare surface, the hidden one decoded over it, that surface then exported and synced
+mpp: mpp: deprecated block control, use timeout control instead
+  ok:   hidden reuse: all 176 pictures are right (0 through MPP's buffer)
+  ok:   hidden reuse: never MPP's buffer (12 pictures skipped, 176 taken)
+== hidden: h-vp8.ivf, 2 of 50 frames hidden; 150 pictures, the shown ones exported and synced
+mpp: mpp: deprecated block control, use timeout control instead
+  ok:   hidden: all 144 pictures are right (108 through MPP's buffer)
+  ok:   hidden: zero-copy came on (after 36 pictures taken; -1 = never) and stayed on through 6 hidden pictures (0 shown pictures after it came on were copies)
+== hidden reuse: h-vp8.ivf; the shown picture before each hidden one left untaken in a spare surface, the hidden one decoded over it, that surface then exported and synced
+mpp: mpp: deprecated block control, use timeout control instead
+  FAIL: hidden reuse: vaSyncSurface failed
+FAIL: 1 failure

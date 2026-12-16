@@ -1,0 +1,16 @@
+B1: 951 samples in 6.0 s (159/s); results {'ok': 951}; distinct pictures seen 360; steps backward 0, forward by more than 2 0; step histogram {1: 359}
+   picture numbers in order seen (first 80): 277 278 279 280 281 282 283 284 285 286 287 288 289 290 291 292 293 294 295 296 297 298 299 300 301 302 303 304 305 306 307 308 309 310 311 312 313 314 315 316 317 318 319 320 321 322 323 324 325 326 327 328 329 330 331 332 333 334 335 336 337 338 339 340 341 342 343 344 345 346 347 348 349 350 351 352 353 354 355 356
+   driver log: zero-copy on: 1 | zero-copy fd=: 824 | copied: 91 | exports: 907 | image reads: 0
+
+B2: 969 samples in 6.0 s (162/s); results {'ok': 969}; distinct pictures seen 359; steps backward 0, forward by more than 2 0; step histogram {1: 357, 2: 1}
+   picture numbers in order seen (first 80): 303 304 305 306 307 308 309 310 311 312 313 314 315 316 317 318 319 320 321 322 323 324 325 326 327 328 329 330 331 332 333 334 335 336 337 338 339 340 341 342 343 344 345 346 347 348 349 350 351 352 353 354 355 356 357 358 359 360 361 362 363 364 365 366 367 368 369 370 371 372 373 374 375 376 377 378 379 380 381 382
+   driver log: zero-copy on: 0 | zero-copy fd=: 0 | copied: 899 | exports: 66 | image reads: 0
+
+B3: 910 samples in 6.0 s (152/s); results {'ok': 910}; distinct pictures seen 361; steps backward 0, forward by more than 2 0; step histogram {1: 360}
+   picture numbers in order seen (first 80): 284 285 286 287 288 289 290 291 292 293 294 295 296 297 298 299 300 301 302 303 304 305 306 307 308 309 310 311 312 313 314 315 316 317 318 319 320 321 322 323 324 325 326 327 328 329 330 331 332 333 334 335 336 337 338 339 340 341 342 343 344 345 346 347 348 349 350 351 352 353 354 355 356 357 358 359 360 361 362 363
+   driver log: zero-copy on: 1 | zero-copy fd=: 813 | copied: 100 | exports: 883 | image reads: 0
+
+B0: 919 samples in 6.0 s (153/s); results {'ok': 894, 'torn': 25}; distinct pictures seen 352; steps backward 158, forward by more than 2 150; step histogram {-17: 2, -15: 2, -13: 1, -12: 4, -11: 3, -10: 7, -9: 5, -8: 11, -7: 13, -6: 12, -5: 13, -4: 19, -3: 19, -2: 24, -1: 23, 1: 19, 2: 24, 3: 17, 4: 18, 5: 22, 6: 14, 7: 13, 8: 18, 9: 15, 10: 14, 11: 5, 12: 2, 13: 5, 15: 3, 17: 4}
+   picture numbers in order seen (first 80): 304 306 307 309 305 303 298 313 310 312 308 318 311 320 317 315 313 319 321 323 330 325 324 318 328 333 326 327 329 323 332 331 330 337 328 335 338 333 341 340 342 343 345 350 349 347 354 360 348 343 352 353 365 355 358 362 370 360 368 363 364 366 365 375 373 367 374 372 376 371 368 379 377 370 378 375 373 383 380 384
+   driver log: zero-copy on: 2 | zero-copy fd=: 81 | copied: 818 | exports: 66 | image reads: 0
+
