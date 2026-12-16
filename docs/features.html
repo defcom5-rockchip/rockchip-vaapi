@@ -186,13 +186,13 @@
     <p class="eyebrow">defcom5-rockchip <span class="sep">/</span> rockchip-vaapi <span class="sep">·</span> every feature</p>
     <h1 class="fh1">Every feature, on one page</h1>
     <div class="tags">
-      <span class="pill on">v5.0.0 "Imagine 128"</span>
+      <span class="pill on">v5.5.0 "Imagine 128"</span>
       <span class="pill">RK3588 / RK3588S</span>
       <span class="pill">Rockchip vendor kernel</span>
       <span class="pill">H.264 · HEVC · VP8 · VP9 · AV1</span>
     </div>
     <p class="lede">What the <b>Number Nine</b> VA-API driver does, and the release each feature first shipped in. It lets Firefox, Chrome, Chromium, mpv and FFmpeg decode video on the RK3588's hardware decoders through Rockchip MPP.</p>
-    <p class="legend"><span class="since">5.0.0</span> marks the first release with the feature. <span class="since">1.0</span> means it came with the original driver this fork started from. What is rough is in <a href="https://github.com/defcom5-rockchip/rockchip-vaapi/blob/main/KNOWN-ISSUES.md">KNOWN-ISSUES</a> (KI-1 to KI-24).</p>
+    <p class="legend"><span class="since">5.5.0</span> marks the first release with the feature. <span class="since">1.0</span> means it came with the original driver this fork started from. What is rough is in <a href="https://github.com/defcom5-rockchip/rockchip-vaapi/blob/main/KNOWN-ISSUES.md">KNOWN-ISSUES</a> (KI-1 to KI-26).</p>
     <ul class="toc" aria-label="On this page">
       <li><a href="#codecs">Codecs</a></li>
       <li><a href="#players">Browsers and players</a></li>
@@ -235,7 +235,9 @@
       <li><span class="since">3.5.0</span><div><b>Clean AV1 starts in Chrome and Chromium.</b> No green or old frames at playback start and at YouTube quality steps: none in 10 measured first plays, with Plaid Pi's MPP.</div></li>
       <li><span class="since">4.5.0</span><div><b>No frozen picture at a codec switch.</b> When YouTube moves a video from VP9 to AV1 partway through, the browser hands the driver new buffers; the driver now writes into them.</div></li>
       <li><span class="since">5.0.0</span><div><b>No band of an old frame in demanding AV1 scenes.</b> The driver fences each buffer the browser holds until the picture has landed in it. On an Orange Pi 5 Plus with Chrome 158 and YouTube's 4K60 AV1 stream at 120&nbsp;Hz, flashes of an old picture in a six-minute stretch of hard scenes fell from 267 to 0 or 1 per run (seven runs), at no cost in dropped frames. Chromium takes the same path but was not run. Needs the kernel's <code>vgem</code> module.</div></li>
+      <li><span class="since">5.5.0</span><div><b>Chrome and Chromium 160 and newer in hardware.</b> From version 160 they clear every decode surface with a VA-API video processing blit and decode in software when the driver cannot do it. The driver offers Chromium a scaled copy between NV12 and P010 surfaces, and nothing more. On an Orange Pi 5 Plus Chrome Beta 160 decodes 4K60 VP9 and AV1 in hardware with it, with 3 to 5 of about 7,500 frames dropped in two minutes; with 5.0.0 it decodes in software. Chromium 160 was not run.</div></li>
       <li><span class="since">1.0</span><div><b>mpv</b> with <code>hwdec=vaapi</code>. 10-bit without a copy <span class="since">2.1.3</span>; 8-bit frames reach mpv and Firefox straight from the decoder's buffer <span class="since">3.5.0</span>.</div></li>
+      <li><span class="since">5.5.0</span><div><b>mpv <code>--vo=dmabuf-wayland</code> in order.</b> That output keeps the handles it exports. From 3.5.0 to 5.0.0 the driver gave it the decoder's own buffers after its first pictures, and later pictures came out of order; now it gets copies (see zero-copy below).</div></li>
       <li><span class="since">1.0</span><div><b>FFmpeg</b> with <code>-hwaccel vaapi</code>. Every conformance number on this page was measured through it. Its High 10 quirk (an initial QP with the bit-depth offset already added) is recognised and undone <span class="since">4.0.0</span>.</div></li>
             <li><span class="since">2.1.0</span><div><b><code>vaDeriveImage</code></b> works on decoded surfaces, for clients that read pictures that way.</div></li>
     </ul>
@@ -250,6 +252,7 @@
       <li><span class="since">2.0.0</span><div><b>64-aligned strides</b>, so odd-width video no longer turns into a solid green frame (first shipped in the 1.0.11 VP9-alignment build).</div></li>
       <li><span class="since">2.2.0</span><div><b>10-bit conversion on the RGA3 2D engine.</b> The decoder's packed 10-bit format becomes P010 in hardware, about 3.8&nbsp;ms per 4K picture on one RGA3 core, which saves the player about 5&nbsp;s of CPU time per 20&nbsp;s of 4K60.</div></li>
       <li><span class="since">3.5.0</span><div><b>8-bit with no copy at all</b> for clients that export each picture after decoding (Firefox, mpv): they get the decoder's own buffer.</div></li>
+      <li><span class="since">5.5.0</span><div><b>Zero-copy has to be earned.</b> It comes on only for a decoder whose client exports and syncs each picture it shows (Firefox, mpv's other video outputs, FFmpeg, VLC), after 32 such pictures in a row plus one per surface, and goes off again when pictures are missed. Firefox 162 at 4K60 gets it after its first 50 pictures.</div></li>
       <li><span class="since">4.5.0</span><div><b>Imported surfaces.</b> A client that hands the driver its own dma-buf gets each picture written into it. A request the driver cannot honour is refused instead of silently given a private buffer.</div></li>
       <li><span class="since">5.0.0</span><div><b>AV1: a write fence on every buffer the client holds</b>, signalled when the picture is in it, so the GPU, the compositor and the display controller wait for the copy. The few buffers the GPU is still reading when the next picture arrives (under 1&nbsp;%) are fenced through the kernel's sync-file interface.</div></li>
       <li><span class="since">5.0.0</span><div><b>RGA copies wait for the GPU's readers.</b> They now wait for every fence on the destination, the GPU's read fences included. An AV1 copy into a buffer the browser holds, with the fence on, waits for its readers before the copy instead.</div></li>
@@ -299,13 +302,14 @@
         <tr><td><code>RKVA_HIDE_10BIT</code></td><td><span class="since">2.1.3</span></td><td>Hide the 10-bit profiles (and, from 3.0.0, refuse 10-bit AV1).</td></tr>
         <tr><td><code>RKVA_HIDE_AV1</code></td><td><span class="since">3.0.0</span></td><td>Hide AV1.</td></tr>
         <tr><td><code>RKVA_RGA_P010=0</code>, <code>RKVA_RGA_COPY=0|1</code></td><td><span class="since">2.2.0</span></td><td>Choose the copy engine: CPU or RGA.</td></tr>
-        <tr><td><code>RKVA_ZERO_COPY=0</code></td><td><span class="since">3.5.0</span></td><td>Copy 8-bit pictures instead of exporting the decoder's buffer.</td></tr>
+        <tr><td><code>RKVA_ZERO_COPY=0</code></td><td><span class="since">3.5.0</span></td><td>Copy 8-bit pictures instead of exporting the decoder's buffer. Nothing forces zero-copy on; from 5.5.0 a client earns it.</td></tr>
         <tr><td><code>RKVA_SYNC_POLL=1</code></td><td><span class="since">3.5.0</span></td><td>The 1&nbsp;ms polling of 3.0.0 instead of the output thread; it also turns the write fence off.</td></tr>
         <tr><td><code>RKVA_PACE</code>, <code>RKVA_PACE_START</code>, <code>RKVA_PACE_START_MS</code></td><td><span class="since">3.5.0</span></td><td>AV1 pacing depth and start window for browsers.</td></tr>
         <tr><td><code>RKVA_AV1_NO_DEFER</code></td><td><span class="since">3.5.0</span></td><td>Always decode early-synced AV1 pictures twice, as with other MPP builds.</td></tr>
         <tr><td><code>RKVA_AV1_NO_GRAIN</code></td><td><span class="since">3.0.0</span></td><td>No film grain.</td></tr>
         <tr><td><code>RKVA_H264_INITQP=coded|ffmpeg</code></td><td><span class="since">4.0.0</span></td><td>Override how the High 10 initial QP is read.</td></tr>
         <tr><td><code>RKVA_FENCE=auto|off</code></td><td><span class="since">5.0.0</span></td><td>The AV1 write fence; unset, empty or <code>auto</code> (also <code>vgem</code>, <code>1</code>, <code>on</code>, <code>yes</code>) turns it on wherever a vgem device exists, <code>off</code> (also <code>0</code>, <code>no</code>) restores 4.5.0's picture path; any other value is logged and means off.</td></tr>
+        <tr><td><code>RKVA_VPP=auto|1|0</code></td><td><span class="since">5.5.0</span></td><td>The video processing entrypoint Chrome and Chromium 160 need. Unset or <code>auto</code> offers it to Chromium only (and to a process that cannot read its own command line), <code>1</code> (also <code>on</code>, <code>yes</code>) to every client, for example a Chromium started with <code>--in-process-gpu</code>, <code>0</code> (also <code>off</code>, <code>no</code>) to none; any other value is logged and means <code>auto</code>. Not for mpv: its <code>vavpp</code> deinterlacer would start and pass interlaced frames through (KI-20).</td></tr>
         <tr><td><code>RKVA_DUMP_H264</code>, <code>RKVA_DUMP_HEVC</code>, <code>RKVA_DUMP_AV1</code>, <code>RKVA_AV1_WRITER_DEBUG</code></td><td><span class="since">2.1.0</span></td><td>Save the stream sent to the decoder, or print the AV1 writer's warnings (H.264 from 2.1.2, AV1 from 3.0.0).</td></tr>
       </tbody>
     </table></div>
@@ -317,8 +321,8 @@
     <div class="table"><table>
       <thead><tr><th>Chip</th><th>Status</th></tr></thead>
       <tbody>
-        <tr><td>RK3588</td><td>Tested on the Orange Pi 5 Plus (4.5.0 and 5.0.0, on Plaid Pi Plus with Mesa's Panthor driver). Rock 5B should work.</td></tr>
-        <tr><td>RK3588S</td><td>Tested on the Orange Pi 5B up to 4.0.0, with Arm's Mali driver. 4.5.0 and 5.0.0 have not run on it. Orange Pi 5, Rock 5A and 5C should work.</td></tr>
+        <tr><td>RK3588</td><td>Tested on the Orange Pi 5 Plus (4.5.0, 5.0.0 and 5.5.0, on Plaid Pi Plus with Mesa's Panthor driver). Rock 5B should work.</td></tr>
+        <tr><td>RK3588S</td><td>Tested on the Orange Pi 5B up to 4.0.0, with Arm's Mali driver. 4.5.0, 5.0.0 and 5.5.0 have not run on it. Orange Pi 5, Rock 5A and 5C should work.</td></tr>
         <tr><td>RK3576</td><td>Untested. Its decoder has AV1, but this driver's AV1 path has only run on RK3588.</td></tr>
         <tr><td>RK356x</td><td>Untested; no AV1 decoder.</td></tr>
       </tbody>
@@ -333,6 +337,7 @@
       <li><b>Run on mainline kernels.</b> They decode through V4L2 and have no MPP.</li>
       <li><b>Serve Chromium builds that decode through libv4l-rkmpp</b> (V4L2); those never call it (KI-6).</li>
       <li><b>Offer anything outside the codec table.</b> H.264 4:2:2 and 4:4:4, VP9 profiles 1 and 3, MPEG-2, MPEG-4 Part 2 and VC-1 are not offered.</li>
+      <li><b>Deinterlace or filter.</b> Its video processing is a scaled copy for Chromium 160's surface clears, offered to Chromium only (KI-25).</li>
       <li><b>Fence Chrome's pictures without <code>vgem</code>.</b> Without the module the old band can come back in demanding AV1 scenes.</li>
       <li><b>Fix the GPU driver.</b> On Arm's proprietary Mali driver, 10-bit draws near-black in unpatched Firefox and in mpv's zero-copy path (KI-11), and 8-bit Firefox needs a helper (KI-19).</li>
     </ul>
@@ -348,7 +353,7 @@
   <footer>
     <div class="credit">
       <span>Source → <a href="https://github.com/defcom5-rockchip/rockchip-vaapi">github.com/defcom5-rockchip/rockchip-vaapi</a></span>
-      <span class="muted">Releases are named after Number Nine's graphics cards; 5.0.0 "Imagine 128" after its card of 1994, generally called the first 128-bit graphics card. Number Nine is a tribute; this project is not affiliated with or endorsed by Number Nine, the successors to its assets, or Rockchip.</span>
+      <span class="muted">Releases are named after Number Nine's graphics cards; 5.0.0 and 5.5.0 "Imagine 128" after its card of 1994, generally called the first 128-bit graphics card. Number Nine is a tribute; this project is not affiliated with or endorsed by Number Nine, the successors to its assets, or Rockchip.</span>
     </div>
   </footer>
 
