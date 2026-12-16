@@ -1,9 +1,11 @@
 rockchip-vaapi (5.5.0-1) resolute; urgency=medium
 
-  * Release 5.5.0 Number Nine "Imagine 128" (5.0.0's name, kept): hardware
-    video in Chrome and Chromium 160 and newer, and mpv's
+  * Release 5.5.0 Number Nine "Imagine 128" (5.0.0's name, kept): video
+    processing for Chrome and Chromium 160 and newer, which need it to
+    decode in hardware at all (measured: 4K VP9 and AV1 in Chrome Beta 160;
+    Chromium 160, H.264 and HEVC were not run), and mpv's
     --vo=dmabuf-wayland shows 8-bit pictures in order again.
-  * Chrome and Chromium 160 (stable from 2027-01-05) clear every newly
+  * Chrome and Chromium 160 (stable planned for 2027-01-05) clear every newly
     allocated decode surface with a VA-API video processing blit and decode
     in software when the driver has none (KI-25; Chromium commit
     d9e60b9bd889). The driver now offers VAProfileNone /
@@ -13,38 +15,54 @@ rockchip-vaapi (5.5.0-1) resolute; urgency=medium
     blending) is refused. Other clients see the same profile list as with
     5.0.0: offered to them, mpv's vavpp would start and pass interlaced
     frames through instead of deinterlacing in software (KI-20); RKVA_VPP
-    changes the choice. Measured on an Orange Pi 5 Plus with the test build
-    of this change and Chrome Beta 160.0.8195.7: with 5.0.0 the browser
-    decodes in software (0 decoder interrupts, 40 % of frames dropped at
-    4K60 AV1); with the blit it decodes in hardware on both of its buffer
-    paths, VP9 and AV1, 8-bit, and 10-bit VP9 on the export path; 403 clears
-    in 10 runs, none refused. A 4K clear takes about 1.4 ms on a big core and
-    up to five times that on a small one; no effect on dropped frames or on
-    the start time was measured.
+    changes the choice, and a Chromium started with --in-process-gpu or
+    --single-process needs RKVA_VPP=1 (not tried). Measured on an Orange Pi
+    5 Plus with the test build of this change (2026-12-07, Chrome Beta
+    160.0.8195.7): with 5.0.0 the browser decodes in software (0 decoder
+    interrupts, 40 % of frames dropped at 4K60 AV1); with the blit it
+    decodes 4K VP9 and AV1 in hardware on both of its buffer paths, 8-bit,
+    and 10-bit VP9 on the export path; 403 clears in 10 runs, none refused.
+    In the browser a 4K NV12 clear took 1.2 to 14.9 ms (median 3.7 ms on
+    the export path, 6.6 ms on the import path) and a 4K P010 clear up to
+    30.8 ms; without a browser, pinned to one core, a 4K NV12 clear takes
+    about 1.4 ms on a big core and five times that on a small one. The
+    start time did not change. In the hardest AV1 scenes Chrome 160 dropped
+    more frames than Chrome 158 (309 to 327 against 208 to 245 of about
+    22,210); Chrome 158 dropped as before with the test build (224), so
+    this is put on the browser (KI-25).
   * Zero-copy has to be earned (KI-26). With zero-copy an exported handle is
     MPP's buffer of one picture: a client that keeps the handle and shows the
     surface's later pictures through it shows them out of order. mpv's
-    --vo=dmabuf-wayland does that with its first 15 pictures after every seek
+    --vo=dmabuf-wayland does that with up to 15 pictures after every seek
     and reconfiguration, and up to 5.0.0 that turned zero-copy on. Zero-copy
     now comes on only for a decoder whose client exports and syncs each
-    picture it shows (Firefox, mpv's other video outputs, FFmpeg, VLC), and
-    goes off again when pictures are missed. Measured on the same board with
-    the test build: a 4K60 HEVC picture-order test through
-    --vo=dmabuf-wayland in order with mpv 0.42 as released and with the fixed
-    build that keeps zero-copy on; Firefox 162 AV1, VP9 and H.264 with
-    zero-copy on and the picture right by eye. tests/va-kept-handles.c is the
-    check: on the board 1 failure left against 34 with 5.0.0 (a surface whose
-    last decode was a hidden VP8 frame, the same on 5.0.0).
-  * The merged 5.5.0 on the same board (Plaid Pi Plus 8.0 test image, stock
-    KWin, 2026-12-16): Chrome Beta 160.0.8195.19 decodes in hardware on both
-    buffer paths, VP9 and AV1 (3 to 5 of about 7,500 frames dropped in two
-    minutes of 4K60; 15 to 48 clears per run, none refused); Chrome 159 drops
-    none, as with 5.0.0; the --vo=dmabuf-wayland picture-order test in order
-    with mpv 0.42 as released (pictures copied) and with the fixed build
-    (zero-copy on), where 5.0.0 shows 158 steps backward; Firefox 162 AV1 and
-    VP9 with zero-copy on after the first 50 pictures and dropped frames in
-    line with 5.0.0 (97 against 89 of about 2,110 in 30 s of 4K60 AV1); the
-    profile list for other clients unchanged.
+    picture it shows (Firefox, mpv --vo=gpu and gpu-next), and goes off
+    again when pictures are missed. FFmpeg's DRM mapping and VLC sync
+    before they export, so their pictures are copied at the sync, as with
+    5.0.0 (neither was run). Measured on the same board with the test build
+    of the rule as released (2026-12-14): a 4K60 HEVC picture-order test
+    through --vo=dmabuf-wayland in order with an mpv 0.42 whose output is
+    unchanged (pictures copied) and with a patched mpv that exports and
+    syncs each picture (zero-copy on); Firefox 162 AV1, VP9 and H.264 with
+    zero-copy on and the picture right by eye. tests/va-kept-handles.c is
+    the check: on the board 1 failure left against 34 with 5.0.0 (KI-27: a
+    surface whose last decode was a hidden VP8 frame, the same on 5.0.0).
+  * The release's code on the same board (cross-built from the release's
+    source and loaded without installing it; Plaid Pi Plus 8.0 test image,
+    stock KWin, vgem loaded, 2026-12-16): Chrome Beta 160.0.8195.19 decodes
+    in hardware, VP9 on both buffer paths and AV1 on the export path (3 to
+    5 of about 7,500 frames dropped in two minutes of 4K60; 15 to 48 clears
+    per run, none refused; 4K NV12 clears 3.2 to 8.6 ms at the median of a
+    run, 18.2 ms the longest); Chrome 159.0.8154.58 drops none, as with
+    5.0.0; the --vo=dmabuf-wayland picture-order test in order with mpv
+    0.42.0-1~pd4, whose output is unchanged (pictures copied), and with the
+    patched 0.42.0-1~pd6 (zero-copy on), where 5.0.0 shows 158 steps
+    backward; Firefox 162 AV1 and VP9 with zero-copy on once 50 pictures
+    were taken, AV1 dropping 97 of 2,110 frames in about 35 s of 4K60
+    against 89 of 2,112 with 5.0.0 (one pair of runs; VP9 was not run with
+    5.0.0); the profile list for other clients unchanged. Not run: Chromium
+    160; H.264, HEVC, 10-bit AV1 and 10-bit on the import path in Chrome
+    160; the Orange Pi 5B and Arm's Mali driver.
   * Vendor string: Rockchip MPP VA-API Driver 5.5.0 Number Nine "Imagine 128"
     (defcom5).
 

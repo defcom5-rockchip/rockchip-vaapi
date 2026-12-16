@@ -26,8 +26,12 @@ Description: VA-API video decode driver for Rockchip RK3588 (MPP)
  Hardware video decode on the RK3588/RK3588S video decoders through
  Rockchip MPP, offered to applications through VA-API (libva): H.264,
  HEVC, VP8, VP9 and AV1, 8- and 10-bit, with DRM PRIME surface export
- (NV12 and P010). Clients that export each decoded surface (Firefox, mpv)
- get 8-bit pictures straight from MPP's buffers without a copy. The 10-bit
+ (NV12 and P010). Clients that export and sync each picture they show
+ (Firefox, mpv --vo=gpu and gpu-next) earn 8-bit pictures straight from
+ MPP's buffers without a copy; other clients get a copy. Chrome and
+ Chromium 160 and newer, which decode in hardware only with VA-API video
+ processing, are offered a scaled copy between NV12 and P010 surfaces
+ (RKVA_VPP offers it to other clients or to none). The 10-bit
  conversion runs on the RGA 2D engine. AV1 pictures a client syncs early
  are decoded once only with an MPP that has the deferred reference refresh
  (librockchip-mpp1 +pd32 or later, RK3588); with other MPP builds they are

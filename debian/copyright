@@ -59,6 +59,13 @@ Comment:
  The AV1 OBU re-serialiser is original work in this fork.
 License: LGPL-2.1+
 
+Files: src/vpp.c src/vpp.h
+Copyright: 2026 defcom5-rockchip <286489597+defcom5-rockchip@users.noreply.github.com>
+Comment:
+ The pixel code of the video processing blit (5.5.0) is original work in
+ this fork.
+License: LGPL-2.1+
+
 Files: tests/* tools/*
 Copyright: 2026 defcom5-rockchip <286489597+defcom5-rockchip@users.noreply.github.com>
 License: LGPL-2.1+
