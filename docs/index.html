@@ -186,8 +186,8 @@ sudo apt install ./rockchip-vaapi_5.5.0-1_arm64.deb</pre></div>
           <h3>Load <code>vgem</code> (for Chrome and Chromium)</h3>
           <p class="muted">The AV1 write fence (since 5.0.0) comes from the kernel's <code>vgem</code> module, which must be loaded before the browser starts. Firefox, mpv and FFmpeg wait for their pictures and do not need it.</p>
           <div class="term"><div class="bar"><span class="dot"></span><span class="name">bash</span></div><button class="copy">Copy</button><pre>sudo modprobe vgem &amp;&amp; echo vgem | sudo tee /etc/modules-load.d/vgem.conf   <span class="c"># now and at every boot</span>
-lsmod | grep -w vgem   <span class="c"># check; then restart the browser</span></pre></div>
-          <p class="muted" style="margin-top:10px">"Module vgem not found" means the kernel was built without <code>CONFIG_DRM_VGEM</code> (Armbian's 6.1 vendor kernel for RK3588 is one). The driver then works as 4.5.0 did, and the band can come back in demanding AV1 scenes. <code>INSTALL.md</code> has the details.</p>
+lsmod | grep '^vgem '   <span class="c"># one line: loaded; then restart the browser</span></pre></div>
+          <p class="muted" style="margin-top:10px">"Module vgem not found" means the kernel was built without <code>CONFIG_DRM_VGEM</code> (Armbian's 6.1 vendor kernel for RK3588 is one, and so is the kernel of every Plaid Pi image up to Plaid Pi Plus 7.5; the module for 7.5 is on the <a href="https://github.com/defcom5-rockchip/rockchip-vaapi/releases/tag/v5.0.0">5.0.0 release page</a>, with the steps in <a href="https://github.com/defcom5-rockchip/rockchip-vaapi/issues/2#issuecomment-7494384568">issue #2</a>). The driver then works as 4.5.0 did, and the band can come back in demanding AV1 scenes. <code>INSTALL.md</code> has the details.</p>
         </div>
       </li>
 

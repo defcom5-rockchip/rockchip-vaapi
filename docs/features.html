@@ -327,7 +327,7 @@
         <tr><td>RK356x</td><td>Untested; no AV1 decoder.</td></tr>
       </tbody>
     </table></div>
-    <p><b>Kernel:</b> a Rockchip vendor (BSP) kernel with MPP: <code>/dev/mpp_service</code> must exist. Tested on Armbian's 6.1 vendor kernel. For the Chrome fence the kernel must also have <code>vgem</code> (<code>CONFIG_DRM_VGEM</code>); Armbian's 6.1 vendor kernel for RK3588 is built without it (the 5.0.0 runs loaded a <code>vgem</code> module built from that kernel's source), and without it the driver works as 4.5.0 did.</p>
+    <p><b>Kernel:</b> a Rockchip vendor (BSP) kernel with MPP: <code>/dev/mpp_service</code> must exist. Tested on Armbian's 6.1 vendor kernel. For the Chrome fence the kernel must also have <code>vgem</code> (<code>CONFIG_DRM_VGEM</code>); Armbian's 6.1 vendor kernel for RK3588 is built without it, and so is the kernel of every Plaid Pi image up to Plaid Pi Plus 7.5 (the 5.0.0 runs loaded a <code>vgem</code> module built from that kernel's source), and without it the driver works as 4.5.0 did.</p>
   </section>
 
   <section id="not">
