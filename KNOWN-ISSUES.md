@@ -4,7 +4,7 @@ Hardware-verified on Orange Pi 5B (RK3588S) unless noted. Reports from other
 RK3588/RK3588S boards are welcome — decode silicon is identical across the two,
 so behaviour should match.
 
-Current as of **v5.0.0** (2026-12-05).
+Current as of **v5.5.0** (2026-12-16).
 
 ---
 
@@ -598,8 +598,8 @@ Three things were wrong, none of them in the hardware:
 What this means for players: interlaced H.264 (DVB/ATSC recordings, DVD/Blu-ray remuxes) now decodes in hardware and comes
 out **weaved**, as every other VA-API driver delivers it; the player has to deinterlace. This driver has no
 deinterlacing filter, so the `vaapi` deinterlace filters of mpv, ffmpeg and GStreamer are not available. (The video
-processing entrypoint written after 5.0.0 for Chromium 160, KI-25, is a scaled copy with no filters, and is offered to
-Chromium only.)
+processing entrypoint of 5.5.0, for Chromium 160, KI-25, is a scaled copy with no filters, and is offered to Chromium
+only.)
 mpv 0.41 does not deinterlace by default; with `--deinterlace=yes` (or `auto`) it tries `vavpp`, logs that it failed, and
 falls back to downloading the frame and running `bwdif` in software, which works at a copy per frame (`hwdec=vaapi-copy`
 avoids the detour). Do not set `RKVA_VPP=1` for mpv: by mpv's code (`vf_vavpp.c` and `f_auto_filters.c`, 0.41; not
@@ -775,11 +775,13 @@ below 2160p) is read from their values, not from YouTube's code.
 
 ---
 
-## KI-25: Chrome/Chromium 160 and newer need VA-API video processing to decode in hardware at all — fix written, NOT yet verified on hardware
+## KI-25: Chrome/Chromium 160 and newer need VA-API video processing to decode in hardware at all — FIXED in v5.5.0
 
-**Status:** v5.0.0 and every earlier version are affected, by Chromium's code (not yet seen on a board: no Chrome 160
-has run against this driver) · a fix is in this source tree since 2026-12-06, checked without hardware only · found
-2026-12-03 in Chromium's source
+**Status:** fixed in v5.5.0 (a video processing entrypoint, offered to Chromium, below) · v5.0.0 and every earlier
+version are affected, by Chromium's code · found 2026-12-03 in Chromium's source; seen on a board 2026-12-07 (Chrome
+Beta 160 with 5.0.0 decodes in software) · the fix measured with a test build 2026-12-07 and as released 2026-12-16
+(Chrome Beta 160 decodes VP9 and AV1 in hardware on both of its buffer paths; measured in Chrome, Chromium 160 was not
+run; details below)
 
 **What changed in Chromium:** from version 160 on, `VaapiVideoDecoder` clears every surface before the first picture
 is decoded into it (commit `d9e60b9bd88`, "media/gpu/vaapi: Clear newly allocated decode VASurfaces via VPP", first in
@@ -793,11 +795,12 @@ excused is Chromium's own fake driver for tests. Chrome 160 is in the beta chann
 **With a driver that has no video processing entrypoint** (5.0.0 and earlier), by that code: the context cannot be
 made, the clear fails at the first surface, and the hardware decoder fails with it: the frame is not created
 (allocation), or the decoder goes to its failed state with "Failed to clear VASurface with VPP" (import). Chromium's
-answer to a failed hardware decoder is its software decoder; what a user sees has not been observed here. Every codec
-is affected, not only AV1. Chrome and Chromium up to 159, Firefox, mpv, FFmpeg and GStreamer do not make this call and
-are not affected.
+answer to a failed hardware decoder is its software decoder. Seen on an Orange Pi 5 Plus with Chrome Beta
+160.0.8195.7 and 5.0.0 (2026-12-07): the browser decodes in software, with 0 decoder interrupts and 40 % of frames
+dropped at 4K60 AV1. Every codec is affected, not only AV1. Chrome and Chromium up to 159, Firefox, mpv, FFmpeg and
+GStreamer do not make this call and are not affected.
 
-**Fix:** the driver has that entrypoint. A video processing context copies a rectangle of one surface, scaled
+**Fix (v5.5.0):** the driver has that entrypoint. A video processing context copies a rectangle of one surface, scaled
 (nearest neighbour), into a rectangle of another: NV12 and P010 in any pairing, on the CPU, finished when
 `vaRenderPicture` returns. It is what Chromium's clear needs and no more:
 - No deinterlacing or any other filter, no colour conversion, rotation, mirroring or blending. A pipeline that asks
@@ -840,30 +843,51 @@ is not recognised: start it with `RKVA_VPP=1`. The decision is written to the dr
   reaches it. 16 broken copies of `src/vpp.c`, that limit among them and two that only read their target back, each
   fail `tests/vpp-blit-test.c`.
 
-**Not checked: everything that needs the hardware or a browser.**
-- A Chrome or Chromium of version 160 or newer: that it decodes in hardware with this fix and in software with 5.0.0.
-  This is the check that counts.
-- Real libva, and whether the driver recognises a real Chromium when it is loaded (the log line above shows it).
-- Decoding into cleared surfaces: `tests/va-vpp.sh` runs `tests/va-import-surfaces.sh` with the clear in its pool
-  stage, on the board.
-- A blit whose source or target is still being decoded or holds a zero-copy frame, and the wait for GPU readers:
-  nothing in the checks above decodes or uses a GPU.
-- What the clears cost at a playback start and at a YouTube quality step (about 25 surfaces each). The pixel code is
-  written for the uncached memory surface buffers are in (it never reads its target back), from reading MPP's
-  allocator; no clear has been timed on a board.
-- Chrome up to 159, Firefox and mpv (with and without `--deinterlace`) behaving as with 5.0.0.
+**On the board with a test build of the fix** (2026-12-07, Orange Pi 5 Plus, Chrome Beta 160.0.8195.7): with 5.0.0
+the browser decodes in software (above); with the blit it decodes in hardware on both of its buffer paths (surfaces it
+allocates and exports, and its own buffers imported again), VP9 and AV1, 8-bit, and 10-bit VP9 on the export path;
+403 clears in 10 runs, none refused. A 4K clear took about 1.4 ms on a big core and up to five times that on a small
+one; no effect on dropped frames or on the start time was measured.
 
-**On 5.0.0 with Chrome or Chromium 160 or newer:** there is no setting that helps. Firefox decodes in hardware as
-before; so does a Chrome or Chromium up to 159.
+**As released** (5.5.0, 2026-12-16, the same board with a Plaid Pi Plus 8.0 test image, stock KWin; 4K60, about two
+minutes per run):
+
+| Browser | Driver | Stream, buffer path | Decode | Frames dropped | Clears |
+|---|---|---|---|---|---|
+| Chrome Beta 160.0.8195.19 | 5.5.0 | VP9, export | hardware | 5 of 7,507 | 15 |
+| Chrome Beta 160.0.8195.19 | 5.5.0 | AV1, export | hardware | 3 of 7,515 | 26 |
+| Chrome Beta 160.0.8195.19 | 5.5.0 | AV1 lead-in, then VP9 on the import path | hardware | 3 of 7,493 | 48 |
+| Chrome 159 | 5.5.0 | AV1, export | hardware | 0 of 7,514 | none (no video processing context, as it should be) |
+| Chrome 159 | 5.0.0 | AV1, export | hardware | 0 of 7,516 | — |
+
+In the three Chrome 160 runs no clear was refused, none had to go ahead after its wait for GPU readers ran out, and
+Chrome logged no "Failed to clear VASurface with VPP". The 26 clears of the AV1 run took 8.6 ms at the median and
+14.7 ms at most. No band of an older picture (KI-16) in any of the five runs. `tests/va-vpp.sh` on the board: the
+pixel checks 4,178 passed, 0 failed; the entrypoint offered to a `--type=gpu-process` command line and to no other,
+and to none with `RKVA_VPP=0`; decoding into cleared surfaces (`tests/va-import-surfaces.sh` with `RKVA_VPP=1`) passes.
+Its one failing line is the count of open file descriptors, 9 before and 10 after: the extra one is MPP's syslog
+socket, which the test does not allow for (the same with the test build). `vainfo` for a client other than Chromium
+lists exactly the profiles and entrypoints of 5.0.0.
+
+**Not checked:**
+- Chromium 160 or newer. It takes the same path as Chrome and is recognised by the same command line, but was not run.
+- 10-bit AV1, and 10-bit on the import path (10-bit VP9 on the export path ran with the test build only).
+- A blit whose source or target is still being decoded or holds a zero-copy frame: Chrome clears a surface before
+  the first decode into it and never earns zero-copy (KI-26). A write after the wait for GPU readers has run out.
+- mpv with `--deinterlace`: not re-run; the menu it sees is the menu of 5.0.0, above.
+- Arm's Mali driver and the RK3588S boards.
+
+**On 5.0.0 and earlier with Chrome or Chromium 160 or newer:** there is no setting that helps; 5.5.0 is the fix.
+Firefox decodes in hardware as before; so does a Chrome or Chromium up to 159.
 
 ---
 
-## KI-26: mpv `--vo=dmabuf-wayland` — 8-bit pictures out of order (a kept export handle and zero-copy) — fix on a branch, run on a board in its second version
+## KI-26: mpv `--vo=dmabuf-wayland` — 8-bit pictures out of order (a kept export handle and zero-copy) — FIXED in v5.5.0
 
-**Status:** found and measured on hardware 2026-12-13 (v5.0.0) · every version since 3.5.0 has the zero-copy rule that
-causes it · fix on branch `zc-stable-export-v3`, not released · its second version ran on a board on 2026-12-13
-(results below); the third adds the rule for pictures read through an image and three test stages, and **those
-additions have run on a PC only** · on 5.0.0 and earlier: `RKVA_ZERO_COPY=0`
+**Status:** fixed in v5.5.0 (zero-copy has to be earned, below) · found and measured on hardware 2026-12-13 (v5.0.0) ·
+every version from 3.5.0 to 5.0.0 has the zero-copy rule that causes it · the fix ran on a board in its second version
+(2026-12-13), in its third, the rule as released (2026-12-14), and in 5.5.0 (2026-12-16; results below) · on 5.0.0
+and earlier: `RKVA_ZERO_COPY=0`
 
 **Symptom:** 8-bit video played with mpv's `--vo=dmabuf-wayland` (`--hwdec=vaapi`) shows pictures out of order: a
 frame or two back, then forward again, many times a second. Measured with a 60 fps barcode clip, reading the buffer
@@ -882,7 +906,7 @@ first pictures of `vo_dmabuf_wayland` do exactly that, because surfaces come rou
 From then on the `wl_buffer`s made in those moments named MPP buffers that MPP kept decoding other pictures into.
 The rule that turned zero-copy off again came too late: a handle that has been handed out cannot be repaired.
 
-**Fix:** the copy into the surface's own buffer is the rule, and zero-copy has to be earned.
+**Fix (v5.5.0):** the copy into the surface's own buffer is the rule, and zero-copy has to be earned.
 
 - *What counts.* The driver numbers the pictures a client is expected to show (hidden VP9/AV1 pictures are left
   out). A picture is **taken** when the client called both `vaExportSurfaceHandle` and `vaSyncSurface` on its
@@ -922,6 +946,27 @@ barcode clip):
 
 Three reconfigurations gave 42 exports, and the line that announces zero-copy read `credit 47 of 43 needed`.
 
+**The third version** (2026-12-14, the rule as released): the same picture-order test through `--vo=dmabuf-wayland`
+in order with mpv 0.42 as released and with the patched mpv, which keeps zero-copy on; Firefox 162 with AV1, VP9 and
+H.264, zero-copy on and the picture right by eye; `tests/va-kept-handles.sh` against real MPP: 1 failure, against 34
+with 5.0.0 (the hidden VP8 frame under "Still open").
+
+**As released** (5.5.0, 2026-12-16, the same board with a Plaid Pi Plus 8.0 test image and stock KWin; the 4K60 HEVC
+barcode clip, composited by the GPU, four aspect-override changes while playing, 6 s read):
+
+| Driver | Client | Pictures | Zero-copy |
+|---|---|---|---|
+| 5.0.0 | mpv 0.42 as released, `--vo=dmabuf-wayland` | 158 steps backward, 25 torn reads | — |
+| 5.5.0 | mpv 0.42 as released, `--vo=dmabuf-wayland` | 0 steps backward | never on, 899 pictures copied |
+| 5.5.0 | the patched mpv, `--vo=dmabuf-wayland` | 0 steps backward | on, 824 pictures |
+| 5.5.0 | mpv `--vo=gpu-next` | 0 steps backward | on, 813 pictures |
+
+Firefox 162 at 4K60 with 5.5.0, in hardware: AV1 with zero-copy on after the first 50 pictures (`credit 50 of 50
+needed (18 surfaces)`), never off, no errors, 97 of 2,110 frames dropped, against 89 of 2,112 with 5.0.0; VP9 with
+zero-copy on after 50 pictures, 92 of 2,103 dropped. Chrome: zero-copy never on, every picture copied, as with 5.0.0
+(the KI-25 runs). `tests/va-kept-handles.sh` against real MPP: 48 checks pass, 1 fails, the same one as on
+2026-12-14.
+
 **What it costs:** a decoder's first 32 + S pictures are copied. A picture decoded and not shown, or a screenshot,
 costs one proof of credit: with a full credit that is nothing, three in a row are absorbed, a fourth turns zero-copy
 off for a proof's worth of pictures. By the arithmetic (S = 7) a client that drops one frame in a hundred keeps
@@ -929,8 +974,8 @@ zero-copy for practically all its pictures, one in fifty for nine in ten, one in
 costs more: mpv drops what it had decoded ahead, and Firefox decodes from the key frame to the seek target and
 drops each of those frames before exporting it, so after a seek in Firefox the first 32 + S pictures are copied
 again. A client that exports per picture and never syncs gets no zero-copy; none is known. A client that syncs
-first and exports second (FFmpeg's DRM mapping, VLC) is copied at the sync, as in 5.0.0. Firefox's dropped-frame
-counts at 4K60 against 5.0.0 have not been measured.
+first and exports second (FFmpeg's DRM mapping, VLC) is copied at the sync, as in 5.0.0. Measured: Firefox 162 at
+4K60 AV1 dropped 97 of about 2,110 frames with 5.5.0 and 89 with 5.0.0 (2026-12-16, above).
 
 **What is checked:** `tests/va-kept-handles.c` against the driver built for x86-64 with a stand-in for MPP: the
 `vo_dmabuf_wayland` pattern with seeks, with reconfigurations 1 to 20 pictures apart and with a screenshot of every
@@ -939,10 +984,10 @@ dropped pictures; a picture parked in an unused surface; a surface destroyed une
 clips with hidden VP9 and VP8 frames, and a surface re-used for a hidden picture. 5.0.0 and the two earlier versions
 fail it, this version passes; `tests/va-import-surfaces.c` still passes. A state-machine model of the rule over
 reconfigurations, seek distances 1–200, looped clips, screenshots and 3,000 random clients: no wrong picture, and
-zero-copy never on while a kept handle is in use. Compiled and linked for arm64. On hardware: the table above, for
-the second version. **Owed on the board:** Firefox, H.264 and VP9 or AV1 (zero-copy comes on and stays on through
-hidden frames; dropped frames at 4K60 against 5.0.0); `tests/va-kept-handles.sh` against real MPP; and the third
-version as a whole.
+zero-copy never on while a kept handle is in use. Compiled and linked for arm64. On hardware: the second version, the
+third and the release, above; against real MPP `tests/va-kept-handles.sh` fails once with 5.5.0 (the hidden VP8 frame
+under "Still open") and 34 times with 5.0.0. Not measured: Firefox's dropped frames with VP9 and H.264 against
+5.0.0; Arm's Mali driver and the RK3588S boards.
 
 **Still open:**
 - A client that keeps handles **and** whose exported pictures are synced by a plain `vaSyncSurface`, with no image
@@ -954,6 +999,9 @@ version as a whole.
 - A hidden VP8 frame is recognised only when the client sends the frame with its tag. Chromium does, and never
   earns zero-copy, so today this serves no client; FFmpeg cuts the header off, and a VP8 stream with hidden frames
   played through FFmpeg mostly keeps the copy.
+- A separate item, older than this fix: against real MPP, `vaSyncSurface` fails on a surface whose last decode was a
+  hidden VP8 frame (the `hidden reuse` stage of `tests/va-kept-handles.sh`, its one failure on the board). 5.0.0
+  fails it the same way.
 
 ## Reporting
 
