@@ -35,10 +35,20 @@ rockchip-vaapi (5.5.0-1) resolute; urgency=medium
     zero-copy on and the picture right by eye. tests/va-kept-handles.c is the
     check: on the board 1 failure left against 34 with 5.0.0 (a surface whose
     last decode was a hidden VP8 frame, the same on 5.0.0).
+  * The merged 5.5.0 on the same board (Plaid Pi Plus 8.0 test image, stock
+    KWin, 2026-12-16): Chrome Beta 160.0.8195.19 decodes in hardware on both
+    buffer paths, VP9 and AV1 (3 to 5 of about 7,500 frames dropped in two
+    minutes of 4K60; 15 to 48 clears per run, none refused); Chrome 159 drops
+    none, as with 5.0.0; the --vo=dmabuf-wayland picture-order test in order
+    with mpv 0.42 as released (pictures copied) and with the fixed build
+    (zero-copy on), where 5.0.0 shows 158 steps backward; Firefox 162 AV1 and
+    VP9 with zero-copy on after the first 50 pictures and dropped frames in
+    line with 5.0.0 (97 against 89 of about 2,110 in 30 s of 4K60 AV1); the
+    profile list for other clients unchanged.
   * Vendor string: Rockchip MPP VA-API Driver 5.5.0 Number Nine "Imagine 128"
     (defcom5).
 
- -- defcom5-rockchip <286489597+defcom5-rockchip@users.noreply.github.com>  Tue, 15 Dec 2026 20:22:35 +0000
+ -- defcom5-rockchip <286489597+defcom5-rockchip@users.noreply.github.com>  Wed, 16 Dec 2026 06:05:00 +0000
 
 rockchip-vaapi (5.0.0-1) resolute; urgency=medium
 
