@@ -1,9 +1,9 @@
 # 2026-12-16: the release code of 5.5.0 on the board (KI-25 video processing, KI-26 earned zero-copy)
 
-Board: Orange Pi 5 Plus, a Plaid Pi Plus 8.0 test image (8.0 with mpv 0.42.0-1~pd6; kernel 6.1.191-vendor-rk35xx,
+Board: Orange Pi 5 Plus, a Plaid Pi Plus 8.0 test image (8.0 with mpv 0.42.0-1~pd6 and one Ethernet fix in its kernel; kernel 6.1.191-vendor-rk35xx,
 Mesa Panthor, MPP +pd36, KWin 6.6.7 as Ubuntu ships it, so every window is composited), HDMI output at 3840x2160@120,
-HDR off. Driver: rel/5.5.0 at 6717e70 (the release's source; later commits change only documents and the package's
-text), built for arm64 on another computer and loaded without installing it (`LIBVA_DRIVERS_PATH`); the installed
+HDR off. Driver: rel/5.5.0 at 6717e70 (the release's source; later commits change only documents, the package's
+text and a comment in tests/va-vpp.sh), built for arm64 on another computer and loaded without installing it (`LIBVA_DRIVERS_PATH`); the installed
 5.0.0 is the reference. Every run from 05:20 to 05:47 UTC. The C tests were built for arm64 on another computer and
 run on the board with the scripts in `tests/`.
 
@@ -47,7 +47,7 @@ no output for a hidden VP8 frame. It is a separate, open item, not part of KI-26
 Hardware decode means Chrome's GPU process had the driver and MPP mapped and held the decoder. Chrome logged no "Failed
 to clear VASurface with VPP" in any run, which says little (Chrome 160 did not print it with 5.0.0 either, KI-25); the
 driver wrote no picture "anyway" and refused no clear. Clear times (4K NV12, from the driver's log), median and
-longest: B-EV 3.2 and 5.6 ms, B-EA 8.6 and 14.7 ms, B-IV 3.6 and 18.2 ms. The stale-band check on a scan of every
+longest: B-EV 3.2 and 5.6 ms, B-EA 7.9 and 14.7 ms, B-IV 3.5 and 18.2 ms. The stale-band check on a scan of every
 composited frame found no band matching an older frame in any run. Chrome takes no zero-copy with 5.5.0 (it exports
 each surface once, then reads it again without exporting): every picture was copied, one evidence line per decoder,
 as 5.0.0 copied every picture in R-A1.
@@ -79,6 +79,17 @@ No image reads, no decoder timeouts or errors in the driver's log. 5.5.0 copies 
 client has earned zero-copy: a picture counts once the client has taken it, after its decode, so the AV1 decoder had
 decoded and copied 92 pictures by the time the 50th was taken (why 42 more than with VP9 was not examined). 97 against
 89 dropped is one pair of runs; the difference was not examined further. VP9 was not run with 5.0.0.
+
+## 7. The package's own driver binary (07:16 to 07:27 UTC)
+
+The `rockchip_drv_video.so` of the release package `rockchip-vaapi_5.5.0-1_arm64.deb`, unpacked and loaded the same way
+(not installed). `vainfo`: the same output as in section 1. `tests/va-vpp.sh`: as in section 2 (pixel checks 0
+failures in 4178, the one known descriptor line). `tests/va-kept-handles.sh`: 48 pass and the KI-27 failure, as in
+section 3. Picture order through `--vo=dmabuf-wayland`: 0 steps backward with mpv 0.42.0-1~pd6 (zero-copy on, 819
+pictures held) and with 0.42.0-1~pd4 (never on, 898 copied). Chrome Beta 160.0.8195.19, AV1 on the export path for two
+minutes: hardware decode, 26 clears (none refused), 2.1 ms at the median and 12.4 ms the longest, 11 of 7,513 frames
+dropped, no band matching an older frame. Firefox 162, AV1 for about 35 s: hardware decode, zero-copy on and never off,
+94 of 2,110 dropped.
 
 ## Not covered here
 
