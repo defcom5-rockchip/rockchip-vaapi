@@ -100,9 +100,9 @@ Releases are triggered by the human maintainer, never autonomously.
    surfaces for it).
    `tests/va-kept-handles.c` is the check.
 7. **Video processing (`VAProfileNone` / `VAEntrypointVideoProc`) is a scaled copy
-   for Chromium 160+, and nothing more.** Written 2026-12-06, after 5.0.0; checked
-   without hardware only and NOT yet hardware-verified (KI-25) — the prime rule
-   applies before it is merged or released. Chromium 160 and newer clears every
+   for Chromium 160+, and nothing more.** Written 2026-12-06, after 5.0.0; released
+   in 5.5.0 after board runs with Chrome Beta 160 (KI-25 has what was and was not
+   checked). Chromium 160 and newer clears every
    decode surface with a blit from a 16x16 surface of zeros and gives up hardware
    decoding when a driver cannot do that. Keep these:
    a pipeline that asks for what the blit does not do (a filter, deinterlacing, a
@@ -180,7 +180,7 @@ Client notes:
   `--enable-features=PlatformHEVCDecoderSupport`); builds that decode through
   libv4l-rkmpp (V4L2 plug-in → MPP) do not (KI-6). From version 160 on (beta
   since 2026-12, stable planned 2027-01-05) it needs the video processing
-  entrypoint to decode in hardware at all (invariant 7, KI-25): 5.0.0 has none.
+  entrypoint to decode in hardware at all (invariant 7, KI-25): 5.0.0 has none, 5.5.0 has it.
 - **Jellyfin web** gates 10-bit direct play on `canPlayType("hvc1.2.4.L123/L153")` and
   MediaCapabilities, so what each browser answers decides direct play vs transcode.
   Its 8-bit probe `hvc1.1.L120` is malformed and fails everywhere; the

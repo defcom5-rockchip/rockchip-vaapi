@@ -274,7 +274,8 @@ count of open descriptors). AV1 is not in the automated test; the YouTube VP9 to
 
 ### Video processing: the blit Chromium 160 clears its surfaces with
 
-Written after 5.0.0 (2026-12-06) and **not yet verified on hardware**: KI-25 lists what has and has not been checked.
+Written after 5.0.0 (2026-12-06) and released in 5.5.0 after board runs with Chrome Beta 160: KI-25 lists what has
+and has not been checked.
 
 From version 160 on, Chromium clears every surface it allocates or imports for a decoder before the first picture goes
 into it (`VaapiVideoDecoder::ClearVASurfaceWithVpp`, commit `d9e60b9bd88`). What it asks of the driver, in order:
@@ -313,7 +314,8 @@ How it is done (`vpp_*` in `rockchip_drv_video.c`, pixels in `src/vpp.c`):
   `scale_plane` only writes the target, a whole row at a time, and reads each source row it uses once, in one piece.
   A row that is needed again is kept in ordinary memory: Chromium's 16x16 clear of a 2160-row picture builds 16 rows
   and writes 2160. `tests/vpp-blit-test.c` fails a blit that reads its destination back, which no other check here
-  would notice. What a clear costs on a board has not been measured (KI-25).
+  would notice. On the board a 4K clear takes about 1.4 ms on a big core and up to five times that on a small one
+  (KI-25).
 - **What it refuses,** each with its status and without touching the target: filters (`UNSUPPORTED_FILTER`);
   rotation, mirroring, blending, additional outputs and a conversion between two colour standards or ranges
   (`UNIMPLEMENTED`); a region that is empty or leaves the picture, and the target as its own source
@@ -491,7 +493,10 @@ and a surface re-used for a hidden picture.
 On hardware (2026-12-13, the second version of this code, 4K60 HEVC barcode clip): mpv `--vo=dmabuf-wayland` with
 four aspect-override changes, 361 pictures in order, none of 900 pictures zero-copy; `--vo=gpu-next` in order,
 774 of 846 pictures zero-copy; a patched mpv that exports and syncs every drawn frame, with aspect changes, in
-order, 829 of 900. The rule for images and the stages added with it have run against the stand-in only.
+order, 829 of 900. The third version, with the rule for images, and 5.5.0 as released ran on the board too (KI-26):
+the same tests in order, Firefox 162 earning zero-copy after its first 50 pictures, and `tests/va-kept-handles.sh`
+against real MPP with one failure, a surface whose last decode was a hidden VP8 frame (`vaSyncSurface` fails), the
+same with 5.0.0.
 `tests/va-import-surfaces.c`, stage "no sync", turns zero-copy on (40 pictures synced and exported) before it reads
 an imported surface without a sync.
 
