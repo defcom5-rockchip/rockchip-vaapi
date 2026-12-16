@@ -51,8 +51,8 @@ lsmod | grep '^vgem '                                                    # one l
 
 If `modprobe` answers "Module vgem not found", the driver itself is installed correctly: the kernel has no `vgem`
 module (it was built without `CONFIG_DRM_VGEM`). Armbian's 6.1 vendor kernel for RK3588 is one such kernel, and so is
-the kernel of every Plaid Pi image up to Plaid Pi Plus 7.5, which is built from it. Version 8 of the image is planned
-with `vgem` in its kernel, loaded at boot on its Mesa Panthor desktop. On another kernel, build the module from that
+the kernel of every Plaid Pi image up to Plaid Pi Plus 7.5, which is built from it. Plaid Pi Plus 8.0
+(2026-12-09) and later have `vgem` in the kernel, loaded at boot on the Mesa Panthor desktop. On another kernel, build the module from that
 kernel's source (`CONFIG_DRM_VGEM=m`) or use a kernel that has it. Without `vgem` the driver leaves the fence off and
 works as 4.5.0 did, band flicker included; with `RK_VAAPI_LOG` set, its log says `no vgem render node`. Firefox, mpv
 and FFmpeg wait for their pictures and do not need it. `RKVA_FENCE=off` turns the fence off.
