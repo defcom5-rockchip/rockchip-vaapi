@@ -52,7 +52,7 @@ rockchip-vaapi (5.5.0-1) resolute; urgency=medium
     stock KWin, vgem loaded, 2026-12-16): Chrome Beta 160.0.8195.19 decodes
     in hardware, VP9 on both buffer paths and AV1 on the export path (3 to
     5 of about 7,500 frames dropped in two minutes of 4K60; 15 to 48 clears
-    per run, none refused; 4K NV12 clears 3.2 to 8.6 ms at the median of a
+    per run, none refused; 4K NV12 clears 3.2 to 7.9 ms at the median of a
     run, 18.2 ms the longest); Chrome 159.0.8154.58 drops none, as with
     5.0.0; the --vo=dmabuf-wayland picture-order test in order with mpv
     0.42.0-1~pd4, whose output is unchanged (pictures copied), and with the
@@ -63,6 +63,10 @@ rockchip-vaapi (5.5.0-1) resolute; urgency=medium
     5.0.0); the profile list for other clients unchanged. Not run: Chromium
     160; H.264, HEVC, 10-bit AV1 and 10-bit on the import path in Chrome
     160; the Orange Pi 5B and Arm's Mali driver.
+  * The package's own driver binary ran on the same board before release,
+    with the same results as the cross-built source: vainfo identical, the
+    two test scripts, the picture-order test with both mpv builds, one
+    Chrome Beta 160 and one Firefox 162 AV1 run.
   * Vendor string: Rockchip MPP VA-API Driver 5.5.0 Number Nine "Imagine 128"
     (defcom5).
 
