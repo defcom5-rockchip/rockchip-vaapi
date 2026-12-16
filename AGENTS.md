@@ -93,7 +93,7 @@ Releases are triggered by the human maintainer, never autonomously.
    on, and each picture that does not count takes 32 + S off again (state
    under the leaf lock `zc_lock`); never for a writable export. Never loosen
    this on the strength of a client "re-exporting", and never count an export
-   alone: mpv's vo_dmabuf_wayland exports its first 15 pictures after every
+   alone: mpv's vo_dmabuf_wayland exports up to 15 pictures after every
    seek and every VO reconfiguration and then keeps the handles (KI-26; the
    first fix counted exports and failed at four reconfigurations in a row,
    the second counted any sync and failed when mpv's screenshot synced the
@@ -126,7 +126,9 @@ Releases are triggered by the human maintainer, never autonomously.
    so today it does not. Checks:
    `tests/vpp-blit-test.c` (the pixel code, no hardware) and `tests/va-vpp.sh` (on
    the board: Chromium's call sequence on both paths, blits, refusals, queries, and
-   `tests/va-import-surfaces.sh` decoding into cleared surfaces).
+   `tests/va-import-surfaces.sh` decoding into cleared surfaces). On the board its
+   count of open descriptors fails by one, MPP's log socket (the script's header);
+   every other line must pass.
 
 - **Never write a DRM fourcc as a hex literal, and never blame the GPU stack without Mesa's own error text.** KI-3 lived for three releases because `DRM_FORMAT_GR1616` was typed as `0x36315247` ("GR16", not a format) and nobody ran the failing client with `EGL_LOG_LEVEL=debug`, which names the rejected check in one line. Fourccs go through `RK_FOURCC()`; a "blocked upstream" claim needs the exact refusing function quoted.
 - **A probe that passes is not a frame that displays.** The pre-decode placeholder exports as 8-bit, so mpv's VA-API format probe cannot exercise the 10-bit branch. Prove a path with real decoded frames (import-failure count = 0 in the same run that shows `hwdec-current`).

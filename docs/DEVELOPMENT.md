@@ -1,8 +1,10 @@
 # Developer documentation — rockchip-vaapi
 
-> **defcom5 fork status (2026-10-11, v3.0.0).** This file is upstream's design document,
-> kept verbatim below because the architecture it describes still holds. The fork has
-> moved on in these places — read [KNOWN-ISSUES.md](../KNOWN-ISSUES.md) and
+> **defcom5 fork status.** This file began as upstream's design document, and the
+> architecture it describes still holds. The fork has since added sections of its own
+> (the AV1 pipeline, imported surfaces, the write fence, video processing and earned
+> zero-copy, up to v5.5.0). The table (written 2026-10-11, v3.0.0) lists where upstream's
+> text moved on — read [KNOWN-ISSUES.md](../KNOWN-ISSUES.md) and
 > [AGENTS.md](../AGENTS.md) for the current, hardware-verified state:
 >
 > | upstream text below says | the fork today |
@@ -278,7 +280,7 @@ Written after 5.0.0 (2026-12-06) and released in 5.5.0 after board runs with Chr
 and has not been checked.
 
 From version 160 on, Chromium clears every surface it allocates or imports for a decoder before the first picture goes
-into it (`VaapiVideoDecoder::ClearVASurfaceWithVpp`, commit `d9e60b9bd88`). What it asks of the driver, in order:
+into it (`VaapiVideoDecoder::ClearVASurfaceWithVpp`, commit `d9e60b9bd889`). What it asks of the driver, in order:
 
 1. At start-up, before its sandbox: `VAProfileNone` in `vaQueryConfigProfiles`, `VAEntrypointVideoProc` as its
    entrypoint, `VA_RT_FORMAT_YUV420` among its RT formats, a config, and surface attributes with a size and formats.
@@ -314,8 +316,9 @@ How it is done (`vpp_*` in `rockchip_drv_video.c`, pixels in `src/vpp.c`):
   `scale_plane` only writes the target, a whole row at a time, and reads each source row it uses once, in one piece.
   A row that is needed again is kept in ordinary memory: Chromium's 16x16 clear of a 2160-row picture builds 16 rows
   and writes 2160. `tests/vpp-blit-test.c` fails a blit that reads its destination back, which no other check here
-  would notice. On the board a 4K clear takes about 1.4 ms on a big core and up to five times that on a small one
-  (KI-25).
+  would notice. On the board `tests/va-vpp`, pinned to one core, clears a 4K NV12 surface in about 1.4 ms on a big
+  core and in five times that on a small one; in Chrome Beta 160 (the test build and the release's code) 4K NV12
+  clears took 1.2 to 18.2 ms and 4K P010 clears up to 30.8 ms; which core each ran on was not recorded (KI-25).
 - **What it refuses,** each with its status and without touching the target: filters (`UNSUPPORTED_FILTER`);
   rotation, mirroring, blending, additional outputs and a conversion between two colour standards or ranges
   (`UNIMPLEMENTED`); a region that is empty or leaves the picture, and the target as its own source
@@ -379,7 +382,7 @@ handle for every picture it shows. What clients do, read from their sources (202
 Not looked at: Kodi. No client was found that exports for every picture and never syncs; one would stay on the copy.
 
 Up to 5.0.0 a decoder went zero-copy as soon as one surface was exported a second time after a new decode. The first
-15 pictures of `vo_dmabuf_wayland` do that (its surfaces come round again before it holds 15 handles), and the
+pictures of `vo_dmabuf_wayland` (up to 15) do that (its surfaces come round again before it holds 15 handles), and the
 `wl_buffer`s it made from then on named MPP buffers: pictures out of order (KI-26). A handle that has been handed out
 cannot be repaired, so for a client that keeps handles zero-copy must never come on, not even for a while.
 
@@ -493,10 +496,10 @@ and a surface re-used for a hidden picture.
 On hardware (2026-12-13, the second version of this code, 4K60 HEVC barcode clip): mpv `--vo=dmabuf-wayland` with
 four aspect-override changes, 361 pictures in order, none of 900 pictures zero-copy; `--vo=gpu-next` in order,
 774 of 846 pictures zero-copy; a patched mpv that exports and syncs every drawn frame, with aspect changes, in
-order, 829 of 900. The third version, with the rule for images, and 5.5.0 as released ran on the board too (KI-26):
-the same tests in order, Firefox 162 earning zero-copy after its first 50 pictures, and `tests/va-kept-handles.sh`
-against real MPP with one failure, a surface whose last decode was a hidden VP8 frame (`vaSyncSurface` fails), the
-same with 5.0.0.
+order, 829 of 900. The third version, with the rule for images, and the release's code of 5.5.0 ran on the board too
+(KI-26): the same tests in order, Firefox 162 earning zero-copy once 32 + S pictures had been taken (with 5.5.0: 50, 18
+surfaces), and `tests/va-kept-handles.sh` against real MPP with one failure, a surface whose last decode was a hidden
+VP8 frame (`vaSyncSurface` fails, KI-27), the same with 5.0.0.
 `tests/va-import-surfaces.c`, stage "no sync", turns zero-copy on (40 pictures synced and exported) before it reads
 an imported surface without a sync.
 
@@ -553,7 +556,7 @@ MPP frame immediately. This avoids two earlier bugs:
 
 **Since 3.5.0 (8-bit zero-copy):** for a client that exports each surface again after
 decoding into it (Firefox, mpv `hwdec=vaapi` under `vo=gpu`/`gpu-next`; how the driver
-tells is "Zero-copy has to be earned" below), an 8-bit NV12 frame whose MPP stride is
+tells is "Zero-copy has to be earned" above), an 8-bit NV12 frame whose MPP stride is
 64-aligned is *not* copied: the surface keeps the MppFrame (`zc_frame`) and
 ExportSurfaceHandle hands out MPP's buffer with MPP's strides. That is safe now
 because the driver holds a reference on the frame until the client renders into the
