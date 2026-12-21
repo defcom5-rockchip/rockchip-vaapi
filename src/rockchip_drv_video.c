@@ -2349,7 +2349,7 @@ static int rk_copy_into_surface(MppFrame frame, RKSurface *s, VASurfaceID sid, M
     const char *rga_sw = getenv("RKVA_RGA_COPY");
     bool rga_off    = (rga_sw && rga_sw[0] == '0');
     bool rga_8bit   = (rga_sw && rga_sw[0] == '1');
-    if (rga_8bit && !rga_off && !i10 && !mono && buf && dbuf && rga_legacy_init()) {
+    if (rga_8bit && !rga_off && !i10 && !mono && buf && dbuf && !((copy_w | copy_h) & 1) && rga_legacy_init()) {
         int sfd = mpp_buffer_get_fd(buf);
         int dfd = mpp_buffer_get_fd(dbuf);
         size_t need_src = (size_t)src_hs * src_vs * 3 / 2;
