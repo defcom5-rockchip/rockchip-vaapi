@@ -2417,8 +2417,8 @@ static int rk_copy_into_surface(MppFrame frame, RKSurface *s, VASurfaceID sid, M
                                                                      __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {
                         LOG("rga: NV15->P010 checked against the CPU repack: the RGA writes P010");
                     }
-                    rga10 = __atomic_load_n(&rga_p010_state, __ATOMIC_RELAXED);
                 }
+                rga10 = __atomic_load_n(&rga_p010_state, __ATOMIC_RELAXED);   /* a -1 stored during the blit wins */
                 if (ret == 0 && rga10 <= 0) {
                     /* not trusted (the check failed or could not tell): the CPU repack below rewrites this picture */
                 } else if (ret == 0) {
