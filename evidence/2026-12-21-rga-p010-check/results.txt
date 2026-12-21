@@ -25,38 +25,49 @@ t-2558x1440 600: 60/60 frames equal to software  [ 60 copied=4 ]
 kernel log during these two runs and the two librga 1.10.3 runs of the same clips: 122 new lines
 "rga: <pid> <tid> : ID[<n>]: yuv10bit err win0 wstride is not align", one per picture on the RGA
 
-## 4. 6.0.0 (the package's binary, .so ca2b4043), the image's librga
-t-1280x720 61: 60/60 frames equal to software  [ 60 copied=4 ]
-rga: NV15->P010 checked against the CPU repack: the RGA writes P010
-t-1920x1080 61: 60/60 frames equal to software  [ 60 copied=4 ]
-rga: NV15->P010 checked against the CPU repack: the RGA writes P010
-t-2560x1440 61: 60/60 frames equal to software  [ 60 copied=4 ]
-rga: NV15->P010 checked against the CPU repack: the RGA writes P010
-t-3840x2160 61: 60/60 frames equal to software  [ 60 copied=4 ]
-rga: NV15->P010 checked against the CPU repack: the RGA writes P010
-h-2560x1440 61: 60/60 frames equal to software  [ 60 copied=4 ]
-rga: NV15->P010 checked against the CPU repack: the RGA writes P010
-v-2560x1440 61: 60/60 frames equal to software  [ 60 copied=4 ]
-rga: NV15->P010 checked against the CPU repack: the RGA writes P010
-a8-1920x1080 61: 60/60 frames equal to software  [ 60 copied=1 ]
-t-854x480 61: 60/60 frames equal to software  [ 60 copied=3 ]
-t-426x240 61: 60/60 frames equal to software  [ 60 copied=3 ]
-t-1366x768 61: 60/60 frames equal to software  [ 60 copied=3 ]
-t-1998x1080 61: 60/60 frames equal to software  [ 60 copied=3 ]
-t-2558x1440 61: 60/60 frames equal to software  [ 60 copied=3 ]
+## 4. 5.5.0 (installed), the image's librga, 854x480 HEVC Main 10 and VP9 Profile 2
+h-854x480 550: 60/60 frames equal to software  [ 60 copied=4 ]   (MPP hands the picture over 864 wide)
+v-854x480 550: 60/60 frames equal to software  [ 60 copied=4 ]   (854 wide)
+kernel log during these two runs: 60 new "yuv10bit err win0 wstride is not align" lines (the VP9 run)
 
-## 5. 6.0.0 (.so ca2b4043), Rockchip's librga 1.10.3
-t-2560x1440 61-oldrga: 60/60 frames equal to software  [ 60 copied=3 ]
-rga: the RGA wrote packed 10-bit, not P010
-t-3840x2160 61-oldrga: 60/60 frames equal to software  [ 60 copied=3 ]
-rga: the RGA wrote packed 10-bit, not P010
-h-2560x1440 61-oldrga: 60/60 frames equal to software  [ 60 copied=3 ]
-rga: the RGA wrote packed 10-bit, not P010
-v-2560x1440 61-oldrga: 60/60 frames equal to software  [ 60 copied=3 ]
-rga: the RGA wrote packed 10-bit, not P010
-t-1998x1080 61-oldrga: 60/60 frames equal to software  [ 60 copied=3 ]
+## 5. 6.0.0 (the package's binary, .so 5cd8fff1), the image's librga
+t-1280x720 62: 60/60 frames equal to software  [ 60 copied=4 ]
+rga: NV15->P010 checked against the CPU repack: the RGA writes P010
+t-1920x1080 62: 60/60 frames equal to software  [ 60 copied=4 ]
+rga: NV15->P010 checked against the CPU repack: the RGA writes P010
+t-2560x1440 62: 60/60 frames equal to software  [ 60 copied=4 ]
+rga: NV15->P010 checked against the CPU repack: the RGA writes P010
+t-3840x2160 62: 60/60 frames equal to software  [ 60 copied=4 ]
+rga: NV15->P010 checked against the CPU repack: the RGA writes P010
+h-2560x1440 62: 60/60 frames equal to software  [ 60 copied=4 ]
+rga: NV15->P010 checked against the CPU repack: the RGA writes P010
+v-2560x1440 62: 60/60 frames equal to software  [ 60 copied=4 ]
+rga: NV15->P010 checked against the CPU repack: the RGA writes P010
+a8-1920x1080 62: 60/60 frames equal to software  [ 60 copied=1 ]
+t-854x480 62: 60/60 frames equal to software  [ 60 copied=3 ]
+t-426x240 62: 60/60 frames equal to software  [ 60 copied=3 ]
+t-1366x768 62: 60/60 frames equal to software  [ 60 copied=3 ]
+t-1998x1080 62: 60/60 frames equal to software  [ 60 copied=3 ]
+t-2558x1440 62: 60/60 frames equal to software  [ 60 copied=3 ]
+h-854x480 62: 60/60 frames equal to software  [ 60 copied=4 ]
+rga: NV15->P010 checked against the CPU repack: the RGA writes P010
+v-854x480 62: 60/60 frames equal to software  [ 60 copied=3 ]
 
-## 6. 6.0.0 (.so ca2b4043), the image's librga, RKVA_RGA_P010=0
-t-2560x1440 61-cpu: 60/60 frames equal to software  [ 60 copied=3 ]
+## 6. 6.0.0 (.so 5cd8fff1), Rockchip's librga 1.10.3
+t-2560x1440 62-oldrga: 60/60 frames equal to software  [ 60 copied=3 ]
+rga: the RGA wrote packed 10-bit, not P010
+t-3840x2160 62-oldrga: 60/60 frames equal to software  [ 60 copied=3 ]
+rga: the RGA wrote packed 10-bit, not P010
+h-2560x1440 62-oldrga: 60/60 frames equal to software  [ 60 copied=3 ]
+rga: the RGA wrote packed 10-bit, not P010
+v-2560x1440 62-oldrga: 60/60 frames equal to software  [ 60 copied=3 ]
+rga: the RGA wrote packed 10-bit, not P010
+t-1998x1080 62-oldrga: 60/60 frames equal to software  [ 60 copied=3 ]
+h-854x480 62-oldrga: 60/60 frames equal to software  [ 60 copied=3 ]
+rga: the RGA wrote packed 10-bit, not P010
+v-854x480 62-oldrga: 60/60 frames equal to software  [ 60 copied=3 ]
 
-kernel log during sections 4 to 6: 0 new lines
+## 7. 6.0.0 (.so 5cd8fff1), the image's librga, RKVA_RGA_P010=0
+t-2560x1440 62-cpu: 60/60 frames equal to software  [ 60 copied=3 ]
+
+kernel log during sections 5 to 7: 0 new lines

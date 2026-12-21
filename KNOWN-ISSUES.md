@@ -1118,9 +1118,10 @@ kernel without that heap MPP falls back to cached memory, where a stale read cou
 repack takes over). With librga 1.10.3, 6.0.0 matches in 60 of 60 frames for every clip.
 
 6.0.0 also keeps 10-bit pictures whose width is not a multiple of 4, or whose height is odd, on the CPU: the kernel's
-RGA3 driver calls them a 10-bit alignment error and logs a line for every picture (seen at 1998x1080 and 2558x1440 on
-the RGA lane, whose output was still right). Narrower pictures of that kind (854x480, 1366x768) never reached the RGA:
-MPP's stride for them is not 64-aligned. Runs: `evidence/2026-12-21-rga-p010-check/`.
+RGA3 driver calls them a 10-bit alignment error and logs a line for every picture (seen with 5.5.0's lane at
+1998x1080 and 2558x1440 in AV1 and at 854x480 in VP9 Profile 2, whose output was still right). AV1 at 854x480 and
+1366x768 never reached the RGA (MPP's AV1 stride for them is not 64-aligned), and MPP hands 854x480 HEVC over 864 wide.
+Runs: `evidence/2026-12-21-rga-p010-check/`.
 
 ---
 
