@@ -2306,6 +2306,19 @@ static int rk_copy_into_surface(MppFrame frame, RKSurface *s, VASurfaceID sid, M
             (unsigned)sid, s->imp_rows, copy_h);
         copy_h = s->imp_rows;
     }
+    /* The CPU lanes read copy_h rows and copy_h / 2 chroma rows at the frame's strides: never past the decoder's
+       buffer, whatever the frame states. */
+    if (src && copy_w > 0 && copy_h > 0) {
+        size_t row = i10 ? ((size_t)copy_w * 10 + 7) / 8 : (size_t)copy_w;
+        size_t end = (size_t)(copy_h - 1) * src_hs + row;
+        if (!mono && copy_h / 2) end = (size_t)src_hs * src_vs + (size_t)(copy_h / 2 - 1) * src_hs + row;
+        if (end > mpp_buffer_get_size(buf)) {
+            LOG("assign_mpp_frame: WARNING surface=0x%x: a %dx%d picture at stride %dx%d does not fit MPP's buffer of %zu bytes -- not written",
+                (unsigned)sid, copy_w, copy_h, src_hs, src_vs, mpp_buffer_get_size(buf));
+            *out_w = 0; *out_h = 0;
+            return -1;
+        }
+    }
     /* chroma rows the RKVA_DUMP debug valve below may read back from the destination: all of the layout's for the
        driver's own buffer, only those the buffer has for a client's */
     int dump_uv_rows = (s->imported && dbuf == s->priv_buf && s->imp_rows < dst_vs) ? s->imp_rows / 2 : dst_vs / 2;
@@ -2373,9 +2386,7 @@ static int rk_copy_into_surface(MppFrame frame, RKSurface *s, VASurfaceID sid, M
         if (!(sw && sw[0] == '0')) {
             int sfd = mpp_buffer_get_fd(buf);
             int dfd = mpp_buffer_get_fd(dbuf);
-            int src_bs = src_hs;
-            int min_bs = (copy_w * 10 + 7) / 8;
-            if (src_bs < min_bs) src_bs = ((src_hs * 10 + 7) / 8 + 63) & ~63;
+            int src_bs = src_hs;             /* MPP's hor_stride: bytes per packed row */
             size_t need_src = (size_t)src_bs * src_vs * 3 / 2;
             size_t need_dst = (size_t)dst_hs * 2 * dst_vs * 3 / 2;
             if (rga_legacy_init() && sfd > 0 && dfd > 0 &&
@@ -2435,13 +2446,9 @@ static int rk_copy_into_surface(MppFrame frame, RKSurface *s, VASurfaceID sid, M
     }
 #endif
     if (!copied && src && dst && i10) {
-        /* Deep Ink: repack NV15 -> true P010 (see nv15_row_to_p010 above).
-         * For 10-bit frames MPP's hor_stride is a BYTE stride of the packed
-         * plane.  Defensive: if it looks like a sample count instead (older
-         * kernels), derive the packed byte stride from it. */
+        /* repack NV15 -> P010 (nv15_row_to_p010).  MPP's hor_stride is the byte stride of the packed plane, the
+           one the decoder hardware was programmed with. */
         int src_bs = src_hs;
-        int min_bs = (copy_w * 10 + 7) / 8;
-        if (src_bs < min_bs) src_bs = ((src_hs * 10 + 7) / 8 + 63) & ~63;
         const uint8_t *sy = (const uint8_t *)src;
         uint8_t       *dy = (uint8_t       *)dst;
         for (int r = 0; r < copy_h; r++)
