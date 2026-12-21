@@ -59,14 +59,14 @@ Key features:
 
 | SoC | Board (tested) |
 |-----|---------------|
-| RK3588 | Orange Pi 5 Plus (5.5.0: tested on a Plaid Pi Plus 8.0 test image, 5.0.0 on Plaid Pi Plus 7.5, 4.5.0 on 7.0, Mesa Panthor; earlier releases: a forum tester, Armbian vendor kernel); Rock 5B (should work) |
-| RK3588S | Orange Pi 5B (tested up to 4.0.0, every number in this README outside the 4.5.0, 5.0.0 and 5.5.0 checks; 4.5.0, 5.0.0 and 5.5.0 have not run on the 5B or with Arm's Mali driver); Orange Pi 5, Rock 5A / 5C (should work) |
+| RK3588 | Orange Pi 5 Plus (6.0.0: tested on Plaid Pi Plus 8.5; 5.5.0 on a Plaid Pi Plus 8.0 test image, 5.0.0 on Plaid Pi Plus 7.5, 4.5.0 on 7.0, Mesa Panthor; earlier releases: a forum tester, Armbian vendor kernel); Rock 5B (should work) |
+| RK3588S | Orange Pi 5B (tested up to 4.0.0, every number in this README outside the 4.5.0, 5.0.0, 5.5.0 and 6.0.0 checks; 4.5.0, 5.0.0, 5.5.0 and 6.0.0 have not run on the 5B or with Arm's Mali driver); Orange Pi 5, Rock 5A / 5C (should work) |
 | RK3576 | Untested (its decoder has AV1, but this driver's AV1 path has only run on RK3588) |
 | RK356x | Untested; no AV1 decoder |
 
 Kernel: a Rockchip vendor (BSP) kernel with MPP — `/dev/mpp_service` must exist. Tested on Armbian's vendor branch
-(6.1.189-vendor-rk35xx; 4.5.0, 5.0.0 and 5.5.0 on 6.1.191-vendor-rk35xx, 5.0.0 with a `vgem` module built from that
-kernel's source, 5.5.0 with a Plaid Pi Plus 8.0 test image's kernel: 8.0's with one Ethernet fix, which has `vgem` and loads it at boot); earlier releases
+(6.1.189-vendor-rk35xx; 4.5.0, 5.0.0, 5.5.0 and 6.0.0 on 6.1.191-vendor-rk35xx, 5.0.0 with a `vgem` module built from that
+kernel's source, 5.5.0 with a Plaid Pi Plus 8.0 test image's kernel: 8.0's with one Ethernet fix, which has `vgem` and loads it at boot, 6.0.0 with Plaid Pi Plus 8.5's); earlier releases
 also on ubuntu-rockchip 6.1.0-1027. Mainline kernels (Armbian current/edge)
 decode through V4L2 and have no MPP; this driver does not apply there.
 
@@ -134,7 +134,7 @@ Releases are named after Number Nine's graphics cards, first its Pepper boards, 
 1980s — this driver's whole job is handing video work to a co-processor. 3.0.0 was "Plaid Number Nine"; 3.5.0 was
 "Pepper SGT", after the board of that name (1987: a TMS34010 beside an Intel 82786, 1–4 MB, ISA); 4.0.0 and 4.5.0 were
 "Pepper Pro", after the series that followed it (Pepper Pro 1024, 1280 and 1600, 1988–1990, TMS34010; the 1024 shipped
-with 1.5–2 MB in ISA and MCA versions). 5.0.0 and 5.5.0 are "Imagine 128", after Number Nine's card of 1994, generally
+with 1.5–2 MB in ISA and MCA versions). 5.0.0, 5.5.0 and 6.0.0 are "Imagine 128", after Number Nine's card of 1994, generally
 called the first 128-bit graphics card. The name is a tribute; this project is not affiliated with or endorsed by Number Nine or
 the successors to its assets.
 
@@ -222,18 +222,18 @@ internals, MPP integration details, and how to add support for new codecs.
 
 This fork's driver — the HEVC bitstream assembler, the AV1 path, the per-picture H.264/HEVC
 parameter sets and slice rewrites, the 10-bit export lanes, the profile advertisement and the
-test tooling, the write fence, the video processing entrypoint and the earned zero-copy rule, through release 5.5.0 — was designed and implemented with **Claude**, Anthropic's
+test tooling, the write fence, the video processing entrypoint, the earned zero-copy rule and the RGA 10-bit check, through release 6.0.0 — was designed and implemented with **Claude**, Anthropic's
 AI model: **Claude Opus 5.5**, **Claude Fable 5.2** and **Claude Fable 5.1** in the current work, Opus 5
 and Fable 5 earlier, each credited per commit in the `Co-Authored-By` trailers. **defcom5-rockchip** set the
 design constraints and decided what shipped; up to 5.0.0 they also reviewed the changes and ran the tests and
 measurements on real hardware (for 4.5.0 and 5.0.0, scripted runs that Claude drove over SSH on the maintainer's
-Orange Pi 5 Plus). For 5.5.0 Claude ran the board tests over SSH on that board and Claude review agents checked the
+Orange Pi 5 Plus). For 5.5.0 and 6.0.0 Claude ran the board tests over SSH on that board and Claude review agents checked the
 code, the claims, the package, the public text and the build's provenance, with a second round on the fixes. The tests:
 the Fluster conformance suites and the release measurements on the Orange Pi 5B (RK3588S, Arm's
 Mali driver, libmali g24p0); the players (Firefox, Chromium, Chrome, mpv) on the 5B and, since
 the Plaid Pi 6.5 image, on the Orange Pi 5 Plus (RK3588) with Mesa Panthor. Each release's
 `evidence/` folder holds the runs, and separate review agents (also Claude) go over the code, the claims, the
-integration and the docs before a release (five for 5.5.0, plus a second round).
+integration and the docs before a release (five for 5.5.0, plus a second round; four for 6.0.0).
 
 The base driver this fork started from (woodyst/rockchip-vaapi, April 2026: the VA-API vtable,
 the MPP plumbing, the H.264 parameter-set reconstruction and the H.264 bit writer) was written by
@@ -275,11 +275,15 @@ This fork (`defcom5-rockchip/rockchip-vaapi`) builds on the base driver above, a
   decoder's client earns zero-copy by exporting and syncing every picture it shows (`tests/va-kept-handles*`); written by
   Claude (Fable 5.2) in pair sessions under the same division of work, the merge and the release by Opus 5.5. Board runs
   on the Orange Pi 5 Plus in `evidence/2026-12-16-chrome160-zerocopy/`.
+- **RGA 10-bit check (v6.0.0 "Imagine 128")** — the first 10-bit picture the RGA converts is checked against the CPU
+  repack, so a librga or kernel without the RGA3 10-bit mode gets the CPU repack instead of a green picture (KI-28,
+  issue #4); written by Claude (Opus 5.5) under the same division of work. Board runs on the Orange Pi 5 Plus in
+  `evidence/2026-12-21-rga-p010-check/`.
 
 These fork additions were developed with the assistance of **Claude (Opus 5.5, Fable 5.2, Fable 5.1, Fable 5 and Opus 5)** and were
 reviewed, tested, and validated on real hardware — **Orange Pi 5B (RK3588S)**, Arm's Mali driver (libmali g24p0) and, earlier, panfork
-Mesa 23, Firefox 154 VA-API; for 4.5.0, 5.0.0 and 5.5.0 the **Orange Pi 5 Plus (RK3588)** with Mesa Panthor — by **defcom5-rockchip** (for 4.5.0, 5.0.0 and 5.5.0,
-scripted runs that Claude drove over SSH on the maintainer's board; 5.5.0's changes were checked by Claude review
+Mesa 23, Firefox 154 VA-API; for 4.5.0, 5.0.0, 5.5.0 and 6.0.0 the **Orange Pi 5 Plus (RK3588)** with Mesa Panthor — by **defcom5-rockchip** (for 4.5.0, 5.0.0, 5.5.0 and 6.0.0,
+scripted runs that Claude drove over SSH on the maintainer's board; 5.5.0's and 6.0.0's changes were checked by Claude review
 agents and defcom5-rockchip decided what shipped). (The base-driver validation credit
 above belongs to Eduardo García-Mádico Portabella; it does not cover these fork additions.)
 
@@ -330,7 +334,9 @@ true P010 in hardware (same `RK_FORMAT_YCbCr_420_SP_10B` on both sides,
 verified bit-exact against the previous CPU repack on 4K HDR10 content.
 At 3840x2160 the blit takes about 3.8 ms on one RGA3 core and removes about
 5 s of CPU time per 20 s of 4K60 playback from the decoding process.
-`RKVA_RGA_P010=0` forces the CPU repack for 10-bit. The 8-bit NV12 copy stays on the CPU by default (as in 2.1.5); `RKVA_RGA_COPY=1` enables it, `RKVA_RGA_COPY=0` turns every RGA copy off for A/B tests.
+`RKVA_RGA_P010=0` forces the CPU repack for 10-bit. Since 6.0.0 the first 10-bit picture the RGA converts is checked
+against the CPU repack: a librga or kernel that does not pass the RGA3 10-bit mode on (Rockchip's stock librga 1.10.3,
+for one) makes the RGA write packed 10-bit, and the driver then logs it and repacks on the CPU (KI-28). The 8-bit NV12 copy stays on the CPU by default (as in 2.1.5); `RKVA_RGA_COPY=1` enables it, `RKVA_RGA_COPY=0` turns every RGA copy off for A/B tests.
 Since 3.5.0 a client that takes a new handle for each picture (Firefox, mpv `hwdec=vaapi` with `--vo=gpu` or
 `gpu-next`) gets 8-bit frames without any copy: the driver exports MPP's own buffer when its stride is 64-aligned and
 keeps it until the surface is reused (`RKVA_ZERO_COPY=0` turns this off). Chromium, vaapi-copy and ffmpeg's download

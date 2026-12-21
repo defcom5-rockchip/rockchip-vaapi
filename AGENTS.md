@@ -28,7 +28,10 @@ Releases are triggered by the human maintainer, never autonomously.
 3. 10-bit MPP output is packed NV15 with a BYTE hor_stride (3840w → 4864); the
    decode copy repacks it to true P010 (`nv15_row_to_p010`, NEON path plus
    scalar tail — `tests/nv15-unpack-test.c` proves them equivalent for every
-   width 1..4224). Removing the repack re-mislabels bytes.
+   width 1..4224). Removing the repack re-mislabels bytes. The RGA3 lane for it
+   is trusted only after its first picture matched the CPU repack
+   (`rga_p010_state`, KI-28): an RGA without the 10-bit mode reports success
+   and writes NV15. Keep that check.
 4. **Never state a constraint the decoder cannot rely on, and never re-state a
    parameter set with different content.** Two bugs came from breaking this:
    re-emitting a corrected SPS mid-stream flushes the DPB and destroys the
