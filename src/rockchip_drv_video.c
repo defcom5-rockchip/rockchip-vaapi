@@ -4209,7 +4209,7 @@ static VAStatus rk_sync_wait_decoded(VADriverContextP ctx, VASurfaceID id) {
         if (dying) { LOG("SyncSurface: surface=0x%x destroyed while waiting", id); break; }
 
         struct timespec now;
-        clock_gettime(CLOCK_REALTIME, &now);
+        clock_gettime(CLOCK_MONOTONIC, &now);
         if (now.tv_sec > deadline.tv_sec ||
             (now.tv_sec == deadline.tv_sec && now.tv_nsec >= deadline.tv_nsec)) {
             LOG("SyncSurface: TIMEOUT surface=0x%x prime_fd=%d", id, pfd);
