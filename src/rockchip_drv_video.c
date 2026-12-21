@@ -2219,6 +2219,35 @@ static inline void nv15_row_to_p010(const uint8_t *srow, uint16_t *drow, int n)
     }
 }
 
+#ifdef HAVE_RGA
+/* RGA3 writes true P010 only when librga and the kernel's RGA3 driver both pass the 10-bit mode on
+ * (airockchip/librga#45).  With an older pair the blit still succeeds but writes packed NV15, which the
+ * client reads as a green and purple picture squeezed to the left (rockchip-vaapi#4).  So the first
+ * picture the RGA converts in a process is checked against the CPU repack: the first and last row of each
+ * plane.  0 = not checked yet, 1 = the RGA writes P010, -1 = it does not: every 10-bit picture takes the
+ * CPU repack. */
+static int rga_p010_state;
+
+/* 1 = the rows match, 0 = they differ, -1 = no memory to check (decide on a later picture) */
+static int rga_p010_rows_match(const uint8_t *src, int src_bs, int src_vs, const uint8_t *dst, int dst_hs, int dst_vs,
+                               int w, int h)
+{
+    uint16_t *ref = malloc((size_t)w * sizeof *ref);
+    if (!ref) return -1;
+    const uint8_t *su = src + (size_t)src_bs * src_vs, *du = dst + (size_t)dst_hs * 2 * dst_vs;
+    const struct { const uint8_t *s, *d; int row; } rows[] = {
+        { src, dst, 0 }, { src, dst, h - 1 }, { su, du, 0 }, { su, du, h / 2 - 1 },
+    };
+    int match = 1;
+    for (size_t i = 0; i < sizeof rows / sizeof rows[0] && match; i++) {
+        nv15_row_to_p010(rows[i].s + (size_t)rows[i].row * src_bs, ref, w);
+        match = memcmp(ref, rows[i].d + (size_t)rows[i].row * dst_hs * 2, (size_t)w * 2) == 0;
+    }
+    free(ref);
+    return match;
+}
+#endif
+
 /* Copy (or repack) one decoded MPP frame into the surface's own buffer, priv_buf, at the layout ExportSurfaceHandle
  * reported.  Returns the assign_mpp_frame `copied=` code (0 = nothing copied, -1 = the picture cannot go into this
  * surface and was not written); out_w and out_h get the picture size actually written.  Does not consume the frame. */
@@ -2340,8 +2369,9 @@ static int rk_copy_into_surface(MppFrame frame, RKSurface *s, VASurfaceID sid, M
        both sides (packed 10-bit plane, and 2 bytes per P010 sample).  Verified
        bit-exact against nv15_row_to_p010() on RK3588 (3840x2160 and 1920x1080:
        0 mismatches; 3.8 ms/frame at 4K vs the CPU on the decode thread).
-       RKVA_RGA_P010=0 forces the CPU repack. */
-    if (!copied && !rga_off && i10 && buf && dbuf) {
+       Only with a librga and kernel that pass the 10-bit mode on: checked on
+       the first picture (rga_p010_state).  RKVA_RGA_P010=0 forces the CPU repack. */
+    if (!copied && !rga_off && i10 && buf && dbuf && __atomic_load_n(&rga_p010_state, __ATOMIC_RELAXED) >= 0) {
         const char *sw = getenv("RKVA_RGA_P010");
         if (!(sw && sw[0] == '0')) {
             int sfd = mpp_buffer_get_fd(buf);
@@ -2366,7 +2396,20 @@ static int rk_copy_into_surface(MppFrame frame, RKSurface *s, VASurfaceID sid, M
                 rd.in_fence_fd = fence;
                 int ret = c_RkRgaBlit(&rs, &rd, NULL);
                 rga_fence_done(fence);
-                if (ret == 0) {
+                if (ret == 0 && src && dst && !s->imported && __atomic_load_n(&rga_p010_state, __ATOMIC_RELAXED) == 0) {
+                    /* our own buffers are uncached MPP DRM memory: read as they are (no sync ioctl, which would
+                       wait on a fence of ours); a client's imported buffer waits for a later picture */
+                    int m = rga_p010_rows_match(src, src_bs, src_vs, dst, dst_hs, dst_vs, copy_w, copy_h);
+                    if (m >= 0) {
+                        __atomic_store_n(&rga_p010_state, m ? 1 : -1, __ATOMIC_RELAXED);
+                        LOG("%s", m ? "rga: NV15->P010 checked on the first picture: the RGA writes P010"
+                                    : "rga: the RGA wrote packed 10-bit, not P010 (librga or kernel without the 10-bit mode, "
+                                      "airockchip/librga#45): 10-bit pictures take the CPU repack");
+                    }
+                }
+                if (ret == 0 && __atomic_load_n(&rga_p010_state, __ATOMIC_RELAXED) < 0) {
+                    /* the check just failed: the CPU repack below rewrites this picture */
+                } else if (ret == 0) {
                     copied = 4;   /* 4 = RGA NV15->P010 hardware blit */
                     /* Same debug valve as the CPU repack: dump ONE P010 frame
                        (RKVA_DUMP=<file>) so the two lanes can be cmp'd. */
