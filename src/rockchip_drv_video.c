@@ -2306,12 +2306,21 @@ static int rk_copy_into_surface(MppFrame frame, RKSurface *s, VASurfaceID sid, M
             (unsigned)sid, s->imp_rows, copy_h);
         copy_h = s->imp_rows;
     }
-    /* The CPU lanes read copy_h rows and copy_h / 2 chroma rows at the frame's strides: never past the decoder's
-       buffer, whatever the frame states. */
+    /* 4:2:0 chroma of an odd-sized picture (VP8, VP9, AV1): ceil(h / 2) rows of ceil(w / 2) Cb/Cr pairs, one more
+       sample or row than the luma size says.  Where the frame's strides or the destination have no room for them
+       (a client's buffer whose pitch is the odd width) the copy stays at the luma size. */
+    int uv_w = copy_w + (copy_w & 1), uv_h = (copy_h + 1) / 2;
+    int dst_uv_rows = (s->imported && dbuf == s->priv_buf)
+                    ? (int)((s->imp_size - (size_t)dst_hs * bpp * dst_vs) / ((size_t)dst_hs * bpp)) : dst_vs / 2;
+    if (uv_w > dst_hs || uv_w > (i10 ? src_hs * 8 / 10 : src_hs)) uv_w = copy_w;
+    if (uv_h > src_vs / 2 || uv_h > dst_uv_rows) uv_h = copy_h / 2;
+    /* The CPU lanes read copy_h rows and uv_h chroma rows at the frame's strides: never past the decoder's buffer,
+       whatever the frame states. */
     if (src && copy_w > 0 && copy_h > 0) {
         size_t row = i10 ? ((size_t)copy_w * 10 + 7) / 8 : (size_t)copy_w;
+        size_t uv_row = i10 ? ((size_t)uv_w * 10 + 7) / 8 : (size_t)uv_w;
         size_t end = (size_t)(copy_h - 1) * src_hs + row;
-        if (!mono && copy_h / 2) end = (size_t)src_hs * src_vs + (size_t)(copy_h / 2 - 1) * src_hs + row;
+        if (!mono && uv_h) end = (size_t)src_hs * src_vs + (size_t)(uv_h - 1) * src_hs + uv_row;
         if (end > mpp_buffer_get_size(buf)) {
             LOG("assign_mpp_frame: WARNING surface=0x%x: a %dx%d picture at stride %dx%d does not fit MPP's buffer of %zu bytes -- not written",
                 (unsigned)sid, copy_w, copy_h, src_hs, src_vs, mpp_buffer_get_size(buf));
@@ -2456,9 +2465,9 @@ static int rk_copy_into_surface(MppFrame frame, RKSurface *s, VASurfaceID sid, M
                              (uint16_t *)(dy + (size_t)r * dst_hs * 2), copy_w);
         const uint8_t *su = sy + (size_t)src_bs * src_vs;
         uint8_t       *du = dy + (size_t)dst_hs * 2 * dst_vs;
-        for (int r = 0; r < copy_h / 2; r++)
+        for (int r = 0; r < uv_h; r++)
             nv15_row_to_p010(su + (size_t)r * src_bs,
-                             (uint16_t *)(du + (size_t)r * dst_hs * 2), copy_w);
+                             (uint16_t *)(du + (size_t)r * dst_hs * 2), uv_w);
         copied = 3;   /* 3 = NV15->P010 CPU repack */
         /* Deep Ink debug valve: dump ONE repacked frame as raw P010 for
          * GL-free verification (ffmpeg -f rawvideo -pix_fmt p010le). */
@@ -2487,13 +2496,14 @@ static int rk_copy_into_surface(MppFrame frame, RKSurface *s, VASurfaceID sid, M
                    (size_t)row_bytes);
         const uint8_t *su = sy + (size_t)src_hs * src_vs * bpp;
         uint8_t       *du = dy + (size_t)dst_hs * dst_vs * bpp;
-        for (int r = 0; r < copy_h / 2; r++) {
+        size_t uv_bytes = (size_t)row_bytes + (uv_w > copy_w ? bpp : 0);
+        for (int r = 0; r < uv_h; r++) {
             if (mono)
-                memset(du + (size_t)r * dst_hs * bpp, 0x80, (size_t)row_bytes);
+                memset(du + (size_t)r * dst_hs * bpp, 0x80, uv_bytes);
             else
                 memcpy(du + (size_t)r * dst_hs * bpp,
                        su + (size_t)r * src_hs * bpp,
-                       (size_t)row_bytes);
+                       uv_bytes);
         }
         copied = 1;
     }
@@ -4793,7 +4803,7 @@ static VAStatus rk_CreateImage(VADriverContextP ctx,
     /* P010 images carry uint16 samples; size and pitches are in BYTES. */
     unsigned int bpp    = (format && format->fourcc == VA_FOURCC_P010) ? 2u : 1u;
     unsigned int stride = (unsigned int)((width + 15) & ~15) * bpp;
-    unsigned int size   = stride * (unsigned int)height * 3 / 2;
+    unsigned int size   = stride * (unsigned int)height + stride * (((unsigned int)height + 1) / 2);   /* ceil(h / 2) chroma rows */
     VAStatus st = rk_CreateBuffer(ctx, 0, VAImageBufferType, size, 1,
                                   NULL, &buf_id);
     if (st != VA_STATUS_SUCCESS) return st;
@@ -4906,7 +4916,11 @@ static VAStatus rk_GetImage(VADriverContextP ctx, VASurfaceID surface_id,
     int img_hs = (int)(((unsigned int)img_w + 15u) & ~15u) * bpp;
     int rows   = img_h < s->height ? img_h : s->height; if (rows > vs) rows = vs;
     size_t row = (size_t)(img_hs < hs * bpp ? img_hs : hs * bpp);
-    if ((size_t)img_hs * (size_t)img_h * 3 / 2 > ib->size) return VA_STATUS_ERROR_INVALID_IMAGE;
+    int uv_rows = (rows + 1) / 2;                /* an odd picture has ceil(h / 2) chroma rows */
+    int src_uv  = s->imported ? (int)((s->imp_size - (size_t)hs * vs * bpp) / ((size_t)hs * bpp)) : vs / 2;
+    if (uv_rows > src_uv) uv_rows = src_uv;
+    if (uv_rows > (img_h + 1) / 2) uv_rows = (img_h + 1) / 2;
+    if ((size_t)img_hs * (size_t)img_h + (size_t)img_hs * (size_t)uv_rows > ib->size) return VA_STATUS_ERROR_INVALID_IMAGE;
 
     const uint8_t *sp = (const uint8_t *)mpp_buffer_get_ptr(s->priv_buf);
     uint8_t       *dp = (uint8_t *)ib->data;
@@ -4916,7 +4930,7 @@ static VAStatus rk_GetImage(VADriverContextP ctx, VASurfaceID surface_id,
     /* UV plane: src at hs*vs, dst at img_hs*img_h */
     const uint8_t *su = sp + (size_t)hs * vs * bpp;
     uint8_t       *du = dp + (size_t)img_hs * img_h;
-    for (int r = 0; r < rows / 2; r++)
+    for (int r = 0; r < uv_rows; r++)
         memcpy(du + (size_t)r * img_hs, su + (size_t)r * hs * bpp, row);
     return VA_STATUS_SUCCESS;
 }
