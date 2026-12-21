@@ -1,0 +1,37 @@
+# check.sh output, 2026-12-21 UTC, Orange Pi 5 Plus (Plaid Pi Plus 8.5). "copied=" counts the driver's copy lane per
+# picture: 1 = CPU copy (8-bit), 3 = CPU repack NV15 -> P010, 4 = RGA NV15 -> P010. The last line of a run is the
+# driver's own log line from the first-picture check (6.0.0 only).
+
+## 5.5.0 (installed), Rockchip's librga 1.10.3 loaded in place of the image's
+t-2560x1440 550-oldrga: 0/60 frames equal to software  [ 60 copied=4 ]
+t-3840x2160 550-oldrga: 0/60 frames equal to software  [ 60 copied=4 ]
+h-2560x1440 550-oldrga: 0/60 frames equal to software  [ 60 copied=4 ]
+v-2560x1440 550-oldrga: 0/60 frames equal to software  [ 60 copied=4 ]
+
+## 6.0.0 (the package's binary), the image's librga
+t-1280x720 600: 60/60 frames equal to software  [ 60 copied=4 ]
+rga: NV15->P010 checked on the first picture: the RGA writes P010
+t-1920x1080 600: 60/60 frames equal to software  [ 60 copied=4 ]
+rga: NV15->P010 checked on the first picture: the RGA writes P010
+t-2560x1440 600: 60/60 frames equal to software  [ 60 copied=4 ]
+rga: NV15->P010 checked on the first picture: the RGA writes P010
+t-3840x2160 600: 60/60 frames equal to software  [ 60 copied=4 ]
+rga: NV15->P010 checked on the first picture: the RGA writes P010
+h-2560x1440 600: 60/60 frames equal to software  [ 60 copied=4 ]
+rga: NV15->P010 checked on the first picture: the RGA writes P010
+v-2560x1440 600: 60/60 frames equal to software  [ 60 copied=4 ]
+rga: NV15->P010 checked on the first picture: the RGA writes P010
+a8-1920x1080 600: 60/60 frames equal to software  [ 60 copied=1 ]
+
+## 6.0.0 (the package's binary), Rockchip's librga 1.10.3
+t-2560x1440 600-oldrga: 60/60 frames equal to software  [ 60 copied=3 ]
+rga: the RGA wrote packed 10-bit, not P010
+t-3840x2160 600-oldrga: 60/60 frames equal to software  [ 60 copied=3 ]
+rga: the RGA wrote packed 10-bit, not P010
+h-2560x1440 600-oldrga: 60/60 frames equal to software  [ 60 copied=3 ]
+rga: the RGA wrote packed 10-bit, not P010
+v-2560x1440 600-oldrga: 60/60 frames equal to software  [ 60 copied=3 ]
+rga: the RGA wrote packed 10-bit, not P010
+
+## 6.0.0 (the package's binary), the image's librga, RKVA_RGA_P010=0
+t-2560x1440 600-cpu: 60/60 frames equal to software  [ 60 copied=3 ]

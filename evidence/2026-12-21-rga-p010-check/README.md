@@ -1,0 +1,41 @@
+# 2026-12-21: the RGA 10-bit check of 6.0.0 on the board (KI-28, issue #4)
+
+Board: Orange Pi 5 Plus, Plaid Pi Plus 8.5 (kernel 6.1.191-vendor-rk35xx, MPP 1.5.0 +pd36, librga2
+2.2.0+git20260725.26a50ef, FFmpeg 8.0.1, `vgem` loaded). Every run between 01:15 and 01:55 UTC, through FFmpeg's VA-API
+path (`-hwaccel vaapi`, frames downloaded with `hwdownload`), headless.
+
+Drivers: 5.5.0 as installed by its package (the reference), and 6.0.0's `rockchip_drv_video.so` taken from the
+`rockchip-vaapi_6.0.0-1_arm64.deb` built from this release's source (sha256 of the .so `a61a5934…`), loaded without
+installing it (`LIBVA_DRIVERS_PATH`); `vainfo` names it `6.0.0 Number Nine "Imagine 128" (defcom5)`.
+
+The librga of issue #4: Rockchip's prebuilt `librga.so` of api 1.10.3 (airockchip/librga commit 31e5e71,
+`libs/Linux/gcc-aarch64/librga.so`), loaded as `librga.so.2` with `LD_LIBRARY_PATH` in place of the image's. The
+issue's log names `1.10.3_[2]`; this one is `1.10.3_[1]`.
+
+Clips (`make-clips.sh`): FFmpeg's `testsrc2` pattern, 60 frames each — 10-bit AV1 at 1280x720, 1920x1080, 2560x1440 and
+3840x2160; 10-bit HEVC (Main 10) and VP9 (Profile 2) at 2560x1440; 8-bit AV1 at 1920x1080.
+
+Method (`check.sh`): every frame of the hardware decode as an md5 (`-f framemd5`), compared with FFmpeg's software
+decoder (libdav1d for AV1) frame by frame; the driver's log (`RK_VAAPI_LOG`) gives the copy lane of each picture and the
+check's verdict. Output: `results.txt`.
+
+## Results
+
+| Driver | librga | 10-bit AV1 720p / 1080p / 1440p / 2160p | 10-bit HEVC 1440p | 10-bit VP9 1440p | Lane |
+| --- | --- | --- | --- | --- | --- |
+| 5.5.0 | 1.10.3 | – / – / 0 of 60 / 0 of 60 | 0 of 60 | 0 of 60 | RGA |
+| 6.0.0 | image's | 60 / 60 / 60 / 60 of 60 | 60 of 60 | 60 of 60 | RGA |
+| 6.0.0 | 1.10.3 | – / – / 60 / 60 of 60 | 60 of 60 | 60 of 60 | CPU from the first picture |
+
+8-bit AV1 with 6.0.0: 60 of 60 (the 8-bit copy, untouched by the change). 6.0.0 with `RKVA_RGA_P010=0`: 60 of 60.
+
+With librga 1.10.3, 5.5.0's RGA blit reports success on every picture and writes packed NV15: frame 10 of the 1440p
+AV1 clip, read as P010 (`frame10-550-librga-1.10.3.png`), is the picture of issue #4, green and purple in the left
+62 % of the frame and flat green to the right. 6.0.0 logs on its first picture
+
+    rga: the RGA wrote packed 10-bit, not P010 (librga or kernel without the 10-bit mode, airockchip/librga#45): 10-bit pictures take the CPU repack
+
+and the same frame is the test pattern (`frame10-600-librga-1.10.3.png`). With the image's librga 6.0.0 logs
+`rga: NV15->P010 checked on the first picture: the RGA writes P010` and every picture stays on the RGA lane.
+
+Not run here: players other than FFmpeg, and a client that imports its own buffers (the check skips those; KI-28).
