@@ -2135,7 +2135,8 @@ static VAStatus rk_RenderPicture(VADriverContextP ctx,
         /* Snapshot VAPictureParameterBufferH264 immediately */
         RKBuffer *b = buffer_by_id(d, buffers[i]);
         if (b && b->type == VAPictureParameterBufferType &&
-            c->coding == MPP_VIDEO_CodingAVC) {
+            c->coding == MPP_VIDEO_CodingAVC &&
+            b->size >= sizeof(VAPictureParameterBufferH264)) {
             memcpy(&c->last_pp, b->data,
                    sizeof(VAPictureParameterBufferH264));
         } else if (b && b->type == VAIQMatrixBufferType &&
