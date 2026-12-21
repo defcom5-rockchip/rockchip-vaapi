@@ -63,7 +63,7 @@ and FFmpeg wait for their pictures and do not need it. `RKVA_FENCE=off` turns th
 sudo apt install ./rockchip-vaapi_6.0.0-1_arm64.deb
 ```
 
-**Upgrading from 3.x, 4.0.0, 4.5.0 or 5.0.0:** the same command. If an image holds the package (`apt-mark showhold` lists it), add
+**Upgrading from 3.x, 4.0.0, 4.5.0, 5.0.0 or 5.5.0:** the same command. If an image holds the package (`apt-mark showhold` lists it), add
 `--allow-change-held-packages`. Your environment answer (below) carries over; `sudo dpkg-reconfigure rockchip-vaapi`
 changes it. From 4.5.0 or older, also load `vgem` (above): the write fence needs it since 5.0.0. Browsers and players
 that are running keep the old driver until they are restarted. From 5.0.0 nothing else changes in the installation:

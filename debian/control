@@ -32,7 +32,8 @@ Description: VA-API video decode driver for Rockchip RK3588 (MPP)
  Chromium 160 and newer, which decode in hardware only with VA-API video
  processing, are offered a scaled copy between NV12 and P010 surfaces
  (RKVA_VPP offers it to other clients or to none). The 10-bit
- conversion runs on the RGA 2D engine. AV1 pictures a client syncs early
+ conversion runs on the RGA 2D engine once its first picture matched the
+ CPU repack, and on the CPU otherwise. AV1 pictures a client syncs early
  are decoded once only with an MPP that has the deferred reference refresh
  (librockchip-mpp1 +pd32 or later, RK3588); with other MPP builds they are
  decoded twice.

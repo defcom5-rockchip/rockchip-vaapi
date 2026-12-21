@@ -1,4 +1,4 @@
-# check.sh output, 2026-12-21 UTC, Orange Pi 5 Plus (Plaid Pi Plus 8.5). "copied=" counts the driver's copy lane per
+# check.sh output, regrouped by driver and librga (an aborted duplicate run left out), 2026-12-21 UTC, Orange Pi 5 Plus (Plaid Pi Plus 8.5). "copied=" counts the driver's copy lane per
 # picture: 1 = CPU copy (8-bit), 3 = CPU repack NV15 -> P010, 4 = RGA NV15 -> P010. The last line of a run is the
 # driver's own log line from the first-picture check (6.0.0 only).
 

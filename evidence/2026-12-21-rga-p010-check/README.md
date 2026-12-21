@@ -1,7 +1,7 @@
 # 2026-12-21: the RGA 10-bit check of 6.0.0 on the board (KI-28, issue #4)
 
 Board: Orange Pi 5 Plus, Plaid Pi Plus 8.5 (kernel 6.1.191-vendor-rk35xx, MPP 1.5.0 +pd36, librga2
-2.2.0+git20260725.26a50ef, FFmpeg 8.0.1, `vgem` loaded). Every run between 01:15 and 01:55 UTC, through FFmpeg's VA-API
+2.2.0+git20260725.26a50ef, FFmpeg 8.0.1, `vgem` loaded). The FFmpeg runs between 01:15 and 01:55 UTC, through FFmpeg's VA-API
 path (`-hwaccel vaapi`, frames downloaded with `hwdownload`), headless.
 
 Drivers: 5.5.0 as installed by its package (the reference), and 6.0.0's `rockchip_drv_video.so` taken from the
@@ -40,7 +40,7 @@ and the same frame is the test pattern (`frame10-600-librga-1.10.3.png`). With t
 
 ## By eye: mpv in the desktop session
 
-At about 02:00 UTC the maintainer watched three mpv windows on the board's screen (mpv 0.42.0-1~pd6 with the image's
+At 01:57–01:58 UTC the maintainer watched three mpv windows on the board's screen (mpv 0.42.0-1~pd6 with the image's
 settings: `hwdec=vaapi`, KDE profile applied, per mpv's log), the 1440p 10-bit AV1 clip looped six times each:
 
 | Window | Driver, librga | Driver log | Seen |

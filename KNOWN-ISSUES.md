@@ -1089,7 +1089,7 @@ passes with VP9's hidden frames. Whether a real player ever syncs such a surface
 
 **Status:** fixed in v6.0.0 · reported in [issue #4](https://github.com/defcom5-rockchip/rockchip-vaapi/issues/4)
 (10-bit AV1 at 2560x1440 in an app built on FFmpeg, with Rockchip's librga 1.10.3) · reproduced on the Orange Pi 5 Plus
-2026-12-20 · 2.2.0 to 5.5.0 are affected with such a librga; for them `RKVA_RGA_P010=0` is the workaround
+2026-12-21 · 2.2.0 to 5.5.0 are affected with such a librga; for them `RKVA_RGA_P010=0` is the workaround
 
 MPP decodes 10-bit video to packed NV15, and the driver repacks every 10-bit picture into P010 before a client sees it
 (AGENTS.md, invariant 3). Since 2.2.0 the RGA3 2D engine does that repack. RGA3 writes P010 only when librga and the
