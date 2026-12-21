@@ -4,12 +4,18 @@ rockchip-vaapi (6.0.0-1) resolute; urgency=medium
     RGA's 10-bit repack is checked before it is trusted (KI-28, issue #4).
   * RGA3 writes P010 only when librga and the kernel's RGA3 driver both
     pass its 10-bit mode on (airockchip/librga#45). With a librga that does
-    not, such as Rockchip's stock librga 1.10.3, the blit reports success
+    not, such as Rockchip's prebuilt librga 1.10.3, the blit reports success
     but writes packed NV15, and every 10-bit picture showed green and
-    purple, squeezed to the left. The first picture the RGA converts in a
-    process is now compared with the CPU repack (the first and last row of
-    each plane); on a mismatch the driver logs it and repacks 10-bit on the
-    CPU from that picture on. Only the driver's own buffers are read.
+    purple, squeezed to the left. Before the RGA is trusted, its output is
+    now compared with the CPU repack (the first and last row of each plane)
+    on a picture in one of the driver's own buffers; on a mismatch the
+    driver says so in its RK_VAAPI_LOG log and repacks 10-bit on the CPU
+    from that picture on. Until the check has decided, a picture it cannot
+    judge (in a client's imported buffer, or with all-zero rows) is
+    repacked on the CPU.
+  * 10-bit pictures whose width is not a multiple of 4, or whose height is
+    odd, stay off the RGA: the kernel's RGA3 driver logs an alignment error
+    for each one.
   * Measured on an Orange Pi 5 Plus (Plaid Pi Plus 8.5, kernel
     6.1.191-vendor-rk35xx, MPP +pd36) with this package's driver binary,
     through FFmpeg 8.0.1, every frame against FFmpeg's software decoders:

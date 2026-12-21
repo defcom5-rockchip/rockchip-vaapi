@@ -1089,26 +1089,38 @@ passes with VP9's hidden frames. Whether a real player ever syncs such a surface
 
 **Status:** fixed in v6.0.0 · reported in [issue #4](https://github.com/defcom5-rockchip/rockchip-vaapi/issues/4)
 (10-bit AV1 at 2560x1440 in an app built on FFmpeg, with Rockchip's librga 1.10.3) · reproduced on the Orange Pi 5 Plus
-2026-12-21 · 2.2.0 to 5.5.0 are affected with such a librga; for them `RKVA_RGA_P010=0` is the workaround
+2026-12-21 · 2.5.0 to 5.5.0 are affected with such a librga (2.2.0 only when built from source with librga: its release
+download was built without it and always repacks on the CPU); for them `RKVA_RGA_P010=0` is the workaround
 
 MPP decodes 10-bit video to packed NV15, and the driver repacks every 10-bit picture into P010 before a client sees it
-(AGENTS.md, invariant 3). Since 2.2.0 the RGA3 2D engine does that repack. RGA3 writes P010 only when librga and the
-kernel's RGA3 driver both pass its 10-bit mode on ([airockchip/librga#45](https://github.com/airockchip/librga/issues/45)).
-With a librga that does not, the blit still reports success but writes packed NV15. The client reads 10 bits per sample
-as 16, so the picture fills about the left 62 % of the frame in green and purple and the rest stays flat green.
+(AGENTS.md, invariant 3). Since 2.2.0 a build with librga, and every release package from 2.5.0 on, has the RGA3 2D
+engine do that repack. RGA3 writes P010 only when librga and the kernel's RGA3 driver both pass its 10-bit mode on
+([airockchip/librga#45](https://github.com/airockchip/librga/issues/45)). With a librga that does not, the blit still
+reports success but writes packed NV15. The client reads 10 bits per sample as 16, so the picture fills the left five
+eighths (62.5 %) of the frame in green and purple and the rest stays flat green. Every 10-bit codec is affected: AV1,
+HEVC Main 10 and VP9 Profile 2.
 
-Reproduced on the Orange Pi 5 Plus (Plaid Pi Plus 8.5, kernel 6.1.191-vendor-rk35xx) by loading Rockchip's prebuilt
-librga 1.10.3 (airockchip/librga commit 31e5e71) in place of the image's: a 10-bit AV1 test clip at 2560x1440, decoded
-through FFmpeg, matched libdav1d in 0 of 60 frames on the RGA lane and in 60 of 60 with `RKVA_RGA_P010=0`. The image's
-own librga (2.2.0+git20260725, api 1.10.6) passes the mode on: 60 of 60 at 720p, 1080p, 1440p and 2160p.
+Reproduced on the Orange Pi 5 Plus (a Plaid Pi Plus 8.5 test image: 8.5 with one more Ethernet fix in its kernel,
+6.1.191-vendor-rk35xx) by loading Rockchip's prebuilt librga 1.10.3 (airockchip/librga commit 31e5e71) in place of the
+image's: with 5.5.0, 10-bit AV1, HEVC and VP9 test clips decoded through FFmpeg matched FFmpeg's software decoders in 0
+of 60 frames on the RGA lane, and a 2560x1440 AV1 clip in 60 of 60 with `RKVA_RGA_P010=0`; in mpv the picture was the
+one of the issue. The image's own librga (2.2.0+git20260725, api 1.10.6) passes the mode on: 60 of 60 with 5.5.0 and
+with 6.0.0.
 
-**Fix (6.0.0):** the first picture the RGA converts in a process is checked against the CPU repack, on the first and
-last row of each plane. On a mismatch the driver logs `rga: the RGA wrote packed 10-bit, not P010 …`, repacks that
-picture on the CPU, and repacks every later 10-bit picture on the CPU too; on a match it logs that the RGA writes P010
-and keeps the RGA lane. With librga 1.10.3 the clip then matched in 60 of 60 frames at 1440p and at 2160p. Only the
-driver's own buffers are checked (they are uncached, and reading them needs no sync call, which could wait on the
-driver's own write fence): a picture that lands in a buffer the client allocated and imported is not checked, and the
-check waits for a picture in one of the driver's buffers. Runs: `evidence/2026-12-21-rga-p010-check/`.
+**Fix (6.0.0):** the RGA's output is checked against the CPU repack (the first and last row of each plane) on a
+picture in one of the driver's own buffers. On a mismatch the driver logs `rga: the RGA wrote packed 10-bit, not P010 …`
+in its `RK_VAAPI_LOG` log and repacks that picture, and every later 10-bit picture, on the CPU; on a match it logs that
+the RGA writes P010 and keeps the RGA lane. Until the check has decided, no picture is shown from the RGA unchecked: a
+picture in a buffer the client allocated and imported, and one the check cannot judge (every sample it compares is 0,
+where packed and repacked rows are the same bytes), is repacked on the CPU. The driver's own buffers come from the
+kernel's uncached dma-buf heap and are read without a sync call, which could wait on the driver's own write fence; on a
+kernel without that heap MPP falls back to cached memory, where a stale read could only make the check fail (the CPU
+repack takes over). With librga 1.10.3, 6.0.0 matches in 60 of 60 frames for every clip.
+
+6.0.0 also keeps 10-bit pictures whose width is not a multiple of 4, or whose height is odd, on the CPU: the kernel's
+RGA3 driver calls them a 10-bit alignment error and logs a line for every picture (seen at 1998x1080 and 2558x1440 on
+the RGA lane, whose output was still right). Narrower pictures of that kind (854x480, 1366x768) never reached the RGA:
+MPP's stride for them is not 64-aligned. Runs: `evidence/2026-12-21-rga-p010-check/`.
 
 ---
 

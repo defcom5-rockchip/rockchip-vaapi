@@ -29,9 +29,11 @@ Releases are triggered by the human maintainer, never autonomously.
    decode copy repacks it to true P010 (`nv15_row_to_p010`, NEON path plus
    scalar tail — `tests/nv15-unpack-test.c` proves them equivalent for every
    width 1..4224). Removing the repack re-mislabels bytes. The RGA3 lane for it
-   is trusted only after its first picture matched the CPU repack
-   (`rga_p010_state`, KI-28): an RGA without the 10-bit mode reports success
-   and writes NV15. Keep that check.
+   is trusted only after a picture in one of the driver's own buffers matched
+   the CPU repack (`rga_p010_state`, KI-28); until then no RGA picture is shown
+   unchecked. An RGA without the 10-bit mode reports success and writes NV15.
+   Keep that check, and the RGA's 10-bit limits: width a multiple of 4, even
+   height (the kernel's `rga3_align_check`).
 4. **Never state a constraint the decoder cannot rely on, and never re-state a
    parameter set with different content.** Two bugs came from breaking this:
    re-emitting a corrected SPS mid-stream flushes the DPB and destroys the

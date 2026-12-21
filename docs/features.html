@@ -255,7 +255,7 @@
       <li><span class="since">5.5.0</span><div><b>Zero-copy has to be earned.</b> It comes on only for a decoder whose client exports and syncs each picture it shows (Firefox, mpv's <code>--vo=gpu</code> and <code>gpu-next</code>), after 32 such pictures in a row plus one per surface, and goes off again when pictures are missed. FFmpeg's DRM mapping and VLC sync before they export, so their pictures are copied at the sync, as before. Firefox 162 at 4K60 gets it once its first 50 pictures have been taken.</div></li>
       <li><span class="since">4.5.0</span><div><b>Imported surfaces.</b> A client that hands the driver its own dma-buf gets each picture written into it. A request the driver cannot honour is refused instead of silently given a private buffer.</div></li>
       <li><span class="since">5.0.0</span><div><b>AV1: a write fence on every buffer the client holds</b>, signalled when the picture is in it, so the GPU, the compositor and the display controller wait for the copy. The few buffers the GPU is still reading when the next picture arrives (under 1&nbsp;%) are fenced through the kernel's sync-file interface.</div></li>
-      <li><span class="since">6.0.0</span><div><b>The RGA's 10-bit work is checked.</b> The first 10-bit picture the RGA converts is compared with the CPU's repack. A librga or kernel without the RGA3 10-bit mode makes the RGA write packed 10-bit, a green and purple picture squeezed to the left; the driver then repacks on the CPU (<a href="https://github.com/defcom5-rockchip/rockchip-vaapi/blob/main/KNOWN-ISSUES.md#ki-28-10-bit-pictures-green-and-purple-squeezed-to-the-left-with-a-librga-that-lacks-the-rga3-10-bit-mode--fixed-in-v600">KI-28</a>).</div></li>
+      <li><span class="since">6.0.0</span><div><b>The RGA's 10-bit work is checked.</b> Its output is compared with the CPU's repack before it is trusted. A librga or kernel without the RGA3 10-bit mode makes the RGA write packed 10-bit, a green and purple picture squeezed to the left; the driver then repacks on the CPU. 10-bit widths that are not a multiple of 4 stay on the CPU (<a href="https://github.com/defcom5-rockchip/rockchip-vaapi/blob/main/KNOWN-ISSUES.md#ki-28-10-bit-pictures-green-and-purple-squeezed-to-the-left-with-a-librga-that-lacks-the-rga3-10-bit-mode--fixed-in-v600">KI-28</a>).</div></li>
       <li><span class="since">5.0.0</span><div><b>RGA copies wait for the GPU's readers.</b> They now wait for every fence on the destination, the GPU's read fences included. An AV1 copy into a buffer the browser holds, with the fence on, waits for its readers before the copy instead.</div></li>
     </ul>
   </section>
@@ -302,7 +302,7 @@
         <tr><td><code>RK_VAAPI_LOG=file</code></td><td><span class="since">1.0</span></td><td>A log of every call, with timings. Start here for any report.</td></tr>
         <tr><td><code>RKVA_HIDE_10BIT</code></td><td><span class="since">2.1.3</span></td><td>Hide the 10-bit profiles (and, from 3.0.0, refuse 10-bit AV1).</td></tr>
         <tr><td><code>RKVA_HIDE_AV1</code></td><td><span class="since">3.0.0</span></td><td>Hide AV1.</td></tr>
-        <tr><td><code>RKVA_RGA_P010=0</code>, <code>RKVA_RGA_COPY=0|1</code></td><td><span class="since">2.2.0</span></td><td>Choose the copy engine: CPU or RGA. From 6.0.0 a wrong first 10-bit picture from the RGA switches 10-bit to the CPU by itself.</td></tr>
+        <tr><td><code>RKVA_RGA_P010=0</code>, <code>RKVA_RGA_COPY=0|1</code></td><td><span class="since">2.2.0</span></td><td>Choose the copy engine: CPU or RGA. From 6.0.0 the RGA's 10-bit output is checked first, and a wrong one switches 10-bit to the CPU by itself.</td></tr>
         <tr><td><code>RKVA_ZERO_COPY=0</code></td><td><span class="since">3.5.0</span></td><td>Copy 8-bit pictures instead of exporting the decoder's buffer. Nothing forces zero-copy on; from 5.5.0 a client earns it.</td></tr>
         <tr><td><code>RKVA_SYNC_POLL=1</code></td><td><span class="since">3.5.0</span></td><td>The 1&nbsp;ms polling of 3.0.0 instead of the output thread; it also turns the write fence off.</td></tr>
         <tr><td><code>RKVA_PACE</code>, <code>RKVA_PACE_START</code>, <code>RKVA_PACE_START_MS</code></td><td><span class="since">3.5.0</span></td><td>AV1 pacing depth and start window for browsers.</td></tr>
@@ -354,7 +354,7 @@
   <footer>
     <div class="credit">
       <span>Source → <a href="https://github.com/defcom5-rockchip/rockchip-vaapi">github.com/defcom5-rockchip/rockchip-vaapi</a></span>
-      <span class="muted">Releases are named after Number Nine's graphics cards; 5.0.0 and 5.5.0 "Imagine 128" after its card of 1994, generally called the first 128-bit graphics card. Number Nine is a tribute; this project is not affiliated with or endorsed by Number Nine, the successors to its assets, or Rockchip.</span>
+      <span class="muted">Releases are named after Number Nine's graphics cards; 5.0.0, 5.5.0 and 6.0.0 "Imagine 128" after its card of 1994, generally called the first 128-bit graphics card. Number Nine is a tribute; this project is not affiliated with or endorsed by Number Nine, the successors to its assets, or Rockchip.</span>
     </div>
   </footer>
 

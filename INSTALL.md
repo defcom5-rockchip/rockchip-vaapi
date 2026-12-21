@@ -66,8 +66,8 @@ sudo apt install ./rockchip-vaapi_6.0.0-1_arm64.deb
 **Upgrading from 3.x, 4.0.0, 4.5.0, 5.0.0 or 5.5.0:** the same command. If an image holds the package (`apt-mark showhold` lists it), add
 `--allow-change-held-packages`. Your environment answer (below) carries over; `sudo dpkg-reconfigure rockchip-vaapi`
 changes it. From 4.5.0 or older, also load `vgem` (above): the write fence needs it since 5.0.0. Browsers and players
-that are running keep the old driver until they are restarted. From 5.0.0 nothing else changes in the installation:
-the same files and environment, your `vgem` setup stays, and `RKVA_VPP` is the one new setting (README).
+that are running keep the old driver until they are restarted. From 5.5.0 nothing else changes in the installation;
+from 5.0.0 the same files and environment, your `vgem` setup stays, and `RKVA_VPP` (5.5.0) is the one new setting (README).
 
 **Chrome and Chromium 160 and newer** decode in hardware only with 5.5.0 or later (KNOWN-ISSUES KI-25): install it
 before version 160 reaches you (Chrome 160's stable release is planned for 2027-01-05). It is the same package, with

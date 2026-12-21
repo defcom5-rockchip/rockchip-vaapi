@@ -52,6 +52,8 @@ Key features:
   "Imagine 128", KI-25; measured with Chrome Beta 160, Chromium 160 was not run)
 - 8-bit zero-copy has to be earned: it comes on only for a client that exports and syncs each picture it shows, so
   mpv's `--vo=dmabuf-wayland`, which keeps its export handles, shows its pictures in order again (v5.5.0, KI-26)
+- 10-bit pictures stay right with a librga or kernel that lacks the RGA3 10-bit mode (Rockchip's prebuilt librga
+  1.10.3, for one): the RGA's output is checked against the CPU repack before it is trusted (v6.0.0, KI-28)
 - Compatible with Firefox 128+ (VA-API PDM path, RDD process)
 - Implements the full VA-API 1.20 vtable (`__vaDriverInit_1_20`)
 
@@ -59,14 +61,14 @@ Key features:
 
 | SoC | Board (tested) |
 |-----|---------------|
-| RK3588 | Orange Pi 5 Plus (6.0.0: tested on Plaid Pi Plus 8.5; 5.5.0 on a Plaid Pi Plus 8.0 test image, 5.0.0 on Plaid Pi Plus 7.5, 4.5.0 on 7.0, Mesa Panthor; earlier releases: a forum tester, Armbian vendor kernel); Rock 5B (should work) |
+| RK3588 | Orange Pi 5 Plus (6.0.0: tested on a Plaid Pi Plus 8.5 test image, 8.5 with one more Ethernet fix; 5.5.0 on a Plaid Pi Plus 8.0 test image, 5.0.0 on Plaid Pi Plus 7.5, 4.5.0 on 7.0, Mesa Panthor; earlier releases: a forum tester, Armbian vendor kernel); Rock 5B (should work) |
 | RK3588S | Orange Pi 5B (tested up to 4.0.0, every number in this README outside the 4.5.0, 5.0.0, 5.5.0 and 6.0.0 checks; 4.5.0, 5.0.0, 5.5.0 and 6.0.0 have not run on the 5B or with Arm's Mali driver); Orange Pi 5, Rock 5A / 5C (should work) |
 | RK3576 | Untested (its decoder has AV1, but this driver's AV1 path has only run on RK3588) |
 | RK356x | Untested; no AV1 decoder |
 
 Kernel: a Rockchip vendor (BSP) kernel with MPP — `/dev/mpp_service` must exist. Tested on Armbian's vendor branch
 (6.1.189-vendor-rk35xx; 4.5.0, 5.0.0, 5.5.0 and 6.0.0 on 6.1.191-vendor-rk35xx, 5.0.0 with a `vgem` module built from that
-kernel's source, 5.5.0 with a Plaid Pi Plus 8.0 test image's kernel: 8.0's with one Ethernet fix, which has `vgem` and loads it at boot, 6.0.0 with Plaid Pi Plus 8.5's); earlier releases
+kernel's source, 5.5.0 with a Plaid Pi Plus 8.0 test image's kernel (8.0's with one Ethernet fix, which has `vgem` and loads it at boot), 6.0.0 with a Plaid Pi Plus 8.5 test image's (8.5's with one more Ethernet fix)); earlier releases
 also on ubuntu-rockchip 6.1.0-1027. Mainline kernels (Armbian current/edge)
 decode through V4L2 and have no MPP; this driver does not apply there.
 
@@ -227,13 +229,15 @@ AI model: **Claude Opus 5.5**, **Claude Fable 5.2** and **Claude Fable 5.1** in 
 and Fable 5 earlier, each credited per commit in the `Co-Authored-By` trailers. **defcom5-rockchip** set the
 design constraints and decided what shipped; up to 5.0.0 they also reviewed the changes and ran the tests and
 measurements on real hardware (for 4.5.0 and 5.0.0, scripted runs that Claude drove over SSH on the maintainer's
-Orange Pi 5 Plus). For 5.5.0 and 6.0.0 Claude ran the board tests over SSH on that board and Claude review agents checked the
-code, the claims, the package, the public text and the build's provenance, with a second round on the fixes. The tests:
+Orange Pi 5 Plus). For 5.5.0 Claude ran the board tests over SSH on that board and Claude review agents checked the
+code, the claims, the package, the public text and the build's provenance, with a second round on the fixes; for 6.0.0
+Claude ran the board tests, defcom5-rockchip watched the result on the board's screen, and four review agents checked the
+code, the claims, the package and the public text, with two more on the reworked check. The tests:
 the Fluster conformance suites and the release measurements on the Orange Pi 5B (RK3588S, Arm's
 Mali driver, libmali g24p0); the players (Firefox, Chromium, Chrome, mpv) on the 5B and, since
 the Plaid Pi 6.5 image, on the Orange Pi 5 Plus (RK3588) with Mesa Panthor. Each release's
 `evidence/` folder holds the runs, and separate review agents (also Claude) go over the code, the claims, the
-integration and the docs before a release (five for 5.5.0, plus a second round; four for 6.0.0).
+integration and the docs before a release (five for 5.5.0, plus a second round; four for 6.0.0, plus two on the rework).
 
 The base driver this fork started from (woodyst/rockchip-vaapi, April 2026: the VA-API vtable,
 the MPP plumbing, the H.264 parameter-set reconstruction and the H.264 bit writer) was written by
@@ -275,8 +279,8 @@ This fork (`defcom5-rockchip/rockchip-vaapi`) builds on the base driver above, a
   decoder's client earns zero-copy by exporting and syncing every picture it shows (`tests/va-kept-handles*`); written by
   Claude (Fable 5.2) in pair sessions under the same division of work, the merge and the release by Opus 5.5. Board runs
   on the Orange Pi 5 Plus in `evidence/2026-12-16-chrome160-zerocopy/`.
-- **RGA 10-bit check (v6.0.0 "Imagine 128")** — the first 10-bit picture the RGA converts is checked against the CPU
-  repack, so a librga or kernel without the RGA3 10-bit mode gets the CPU repack instead of a green picture (KI-28,
+- **RGA 10-bit check (v6.0.0 "Imagine 128")** — the RGA's 10-bit output is checked against the CPU
+  repack before it is trusted, so a librga or kernel without the RGA3 10-bit mode gets the CPU repack instead of a green picture (KI-28,
   issue #4); written by Claude (Opus 5.5) under the same division of work. Board runs on the Orange Pi 5 Plus in
   `evidence/2026-12-21-rga-p010-check/`.
 
@@ -334,9 +338,11 @@ true P010 in hardware (same `RK_FORMAT_YCbCr_420_SP_10B` on both sides,
 verified bit-exact against the previous CPU repack on 4K HDR10 content.
 At 3840x2160 the blit takes about 3.8 ms on one RGA3 core and removes about
 5 s of CPU time per 20 s of 4K60 playback from the decoding process.
-`RKVA_RGA_P010=0` forces the CPU repack for 10-bit. Since 6.0.0 the first 10-bit picture the RGA converts is checked
-against the CPU repack: a librga or kernel that does not pass the RGA3 10-bit mode on (Rockchip's stock librga 1.10.3,
-for one) makes the RGA write packed 10-bit, and the driver then logs it and repacks on the CPU (KI-28). The 8-bit NV12 copy stays on the CPU by default (as in 2.1.5); `RKVA_RGA_COPY=1` enables it, `RKVA_RGA_COPY=0` turns every RGA copy off for A/B tests.
+`RKVA_RGA_P010=0` forces the CPU repack for 10-bit. Since 6.0.0 the RGA's 10-bit output is checked
+against the CPU repack before it is trusted: a librga or kernel that does not pass the RGA3 10-bit mode on (Rockchip's
+prebuilt librga 1.10.3, for one) makes the RGA write packed 10-bit, and the driver then repacks on the CPU and says so in
+the `RK_VAAPI_LOG` log (KI-28). 10-bit widths that are not a multiple of 4, and odd heights, stay on the CPU: the
+kernel's RGA3 driver logs an alignment error for each such picture. The 8-bit NV12 copy stays on the CPU by default (as in 2.1.5); `RKVA_RGA_COPY=1` enables it, `RKVA_RGA_COPY=0` turns every RGA copy off for A/B tests.
 Since 3.5.0 a client that takes a new handle for each picture (Firefox, mpv `hwdec=vaapi` with `--vo=gpu` or
 `gpu-next`) gets 8-bit frames without any copy: the driver exports MPP's own buffer when its stride is 64-aligned and
 keeps it until the surface is reused (`RKVA_ZERO_COPY=0` turns this off). Chromium, vaapi-copy and ffmpeg's download
