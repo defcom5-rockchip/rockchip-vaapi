@@ -38,4 +38,16 @@ AV1 clip, read as P010 (`frame10-550-librga-1.10.3.png`), is the picture of issu
 and the same frame is the test pattern (`frame10-600-librga-1.10.3.png`). With the image's librga 6.0.0 logs
 `rga: NV15->P010 checked on the first picture: the RGA writes P010` and every picture stays on the RGA lane.
 
-Not run here: players other than FFmpeg, and a client that imports its own buffers (the check skips those; KI-28).
+## By eye: mpv in the desktop session
+
+At about 02:00 UTC the maintainer watched three mpv windows on the board's screen (mpv 0.42.0-1~pd6 with the image's
+settings: `hwdec=vaapi`, KDE profile applied, per mpv's log), the 1440p 10-bit AV1 clip looped six times each:
+
+| Window | Driver, librga | Driver log | Seen |
+| --- | --- | --- | --- |
+| 1 | 5.5.0, Rockchip's 1.10.3 | RGA lane, 360 of 360 pictures | the picture of issue #4: green and purple, squeezed to the left |
+| 2 | 6.0.0, Rockchip's 1.10.3 | check failed on the first picture; CPU repack, 360 of 360 | the test pattern, correct |
+| 3 | 6.0.0, the image's | check passed; RGA lane, 360 of 360 | the test pattern, correct |
+
+Not run here: players other than FFmpeg and mpv, and a client that imports its own buffers (the check skips those;
+KI-28).
