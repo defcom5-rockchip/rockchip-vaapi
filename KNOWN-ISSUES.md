@@ -1114,8 +1114,11 @@ the RGA writes P010 and keeps the RGA lane. Until the check has decided, no pict
 picture in a buffer the client allocated and imported, and one the check cannot judge (every sample it compares is 0,
 where packed and repacked rows are the same bytes), is repacked on the CPU. The driver's own buffers come from the
 kernel's uncached dma-buf heap and are read without a sync call, which could wait on the driver's own write fence; on a
-kernel without that heap MPP falls back to cached memory, where a stale read could only make the check fail (the CPU
-repack takes over). With librga 1.10.3, 6.0.0 matches in 60 of 60 frames for every clip.
+kernel without that heap MPP falls back to cached memory, where a stale read would most likely make the check fail (the
+CPU repack takes over). With librga 1.10.3, 6.0.0 matches in 60 of 60 frames for every clip. A process
+that never gets a picture the check can judge into one of the driver's own buffers (one that only imports its buffers,
+or only decodes the geometries below) never decides, and repacks every 10-bit picture on the CPU: right, but slower
+than 5.5.0's unchecked RGA.
 
 6.0.0 also keeps 10-bit pictures whose width is not a multiple of 4, or whose height is odd, on the CPU: the kernel's
 RGA3 driver calls them a 10-bit alignment error and logs a line for every picture (seen with 5.5.0's lane at
