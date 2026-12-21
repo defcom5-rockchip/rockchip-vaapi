@@ -89,6 +89,33 @@ and how to go back). The package's `Recommends` only hints at this; the proof th
 MPP is in use is the line "deferred refresh available" in an `RK_VAAPI_LOG` log. GStreamer additionally needs
 `GST_VA_ALL_DRIVERS=1` (KI-18).
 
+**Which librga do I need?** Any `librga2` gives correct pictures: from 6.0.0 the driver checks the RGA's 10-bit output
+and repacks on the CPU when it is wrong (KNOWN-ISSUES KI-28). Nothing has to be installed for that. Only to have 10-bit
+pictures converted on the RGA itself, librga must pass the RGA3 10-bit mode on to the kernel:
+
+- Which kind you have: play a 10-bit video with `RK_VAAPI_LOG=/tmp/rk.log` set and look for the `rga:` line.
+  `rga: NV15->P010 checked against the CPU repack: the RGA writes P010` means the RGA does it;
+  `rga: the RGA wrote packed 10-bit, not P010 …` means this librga does not pass the mode on and the CPU repacks.
+- A librga that does: the `librga2` package of `ppa:yi-ding/ubuntu-rock-5b`
+  (https://launchpad.net/~yi-ding/+archive/ubuntu/ubuntu-rock-5b), version `2.2.0+git20260725.26a50ef-0ubuntu1~rk1`.
+  It is built for **Ubuntu 26.04 ("resolute") on arm64** and tested only there; Plaid Pi images ship this package
+  unchanged.
+- Ones that do not: Rockchip's prebuilt librga 1.10.3 and the linux-rga-multi builds (tsukumijima/librga-rockchip,
+  checked up to v2.2.0-1-20261222).
+- **Do not add the whole PPA** (`add-apt-repository`) unless you want its other packages: it also carries FFmpeg, MPP,
+  a kernel, Plymouth and more, and apt would upgrade yours to them. Install the one package instead, on Ubuntu 26.04
+  arm64:
+
+```sh
+wget 'https://launchpad.net/~yi-ding/+archive/ubuntu/ubuntu-rock-5b/+files/librga2_2.2.0+git20260725.26a50ef-0ubuntu1~rk1_arm64.deb'
+echo '5e6ea2062542bd56c6bdf294dadfabfdc7367bc7330ed9ec5e060f05da97d8ac  librga2_2.2.0+git20260725.26a50ef-0ubuntu1~rk1_arm64.deb' | sha256sum -c
+sudo apt install ./librga2_2.2.0+git20260725.26a50ef-0ubuntu1~rk1_arm64.deb
+```
+
+  (The checksum is of the file as published on 2026-12-21; a newer upload has another name, listed on the PPA's page.
+  `apt-cache policy librga2` before the install shows the version to go back to.) Restart the player and check the
+  `rga:` line again.
+
 This installs `rockchip_drv_video.so` to `/usr/lib/aarch64-linux-gnu/dri/` with the
 `panthor`/`panfrost` name links (KI-9), and replaces the older `rockchip-vaapi-driver`
 package if you had it. If an image holds the package against upgrades
