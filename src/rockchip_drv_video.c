@@ -29,6 +29,7 @@
 #include <rockchip/mpp_packet.h>
 #include <rockchip/mpp_buffer.h>
 
+#include <limits.h>
 #include <pthread.h>
 #include <stddef.h>
 #include <stdio.h>
@@ -1544,6 +1545,19 @@ static void fence_ctx_close(RKContext *c, RKDriver *d) {
     close(fd); c->vg_fd1 = 0;
 }
 
+/* vaCreateSurfaces failed part way: give back the surfaces it had made (buffers before the slot is zeroed). */
+static void surfaces_rollback(RKDriver *d, const VASurfaceID *ids, int n) {
+    for (int j = 0; j < n; j++) {
+        RKSurface *rb = &d->surfaces[ids[j] - SURFACE_ID_BASE];
+        if (rb->prime_fd >= 0) close(rb->prime_fd);
+        if (rb->priv_buf)   mpp_buffer_put(rb->priv_buf);
+        if (rb->priv_group) mpp_buffer_group_put(rb->priv_group);
+        pthread_mutex_destroy(&rb->lock);
+        pthread_cond_destroy(&rb->cond);
+        surface_slot_release(d, rb);
+    }
+}
+
 /* vaCreateSurfaces (old API, redirected).  imports: NULL to allocate each surface's buffer here; otherwise one
    client buffer per surface, already checked by rk_import_layout against this width and height. */
 static VAStatus create_surfaces_impl(VADriverContextP ctx,
@@ -1567,17 +1581,7 @@ static VAStatus create_surfaces_impl(VADriverContextP ctx,
             LOG("CreateSurfaces: POOL EXHAUSTED — client asked for surface #%d "
                 "while %d are live (MAX_SURFACES=%d); returning "
                 "VA_STATUS_ERROR_ALLOCATION_FAILED", s + 1, (int)MAX_SURFACES, (int)MAX_SURFACES);
-            /* roll back — must free placeholder buffers before zeroing */
-            for (int j = 0; j < allocated; j++) {
-                unsigned idx = ids[j] - SURFACE_ID_BASE;
-                RKSurface *rb = &d->surfaces[idx];
-                if (rb->prime_fd >= 0) close(rb->prime_fd);
-                if (rb->priv_buf)   mpp_buffer_put(rb->priv_buf);
-                if (rb->priv_group) mpp_buffer_group_put(rb->priv_group);
-                pthread_mutex_destroy(&rb->lock);
-                pthread_cond_destroy(&rb->cond);
-                surface_slot_release(d, rb);
-            }
+            surfaces_rollback(d, ids, allocated);
             return VA_STATUS_ERROR_ALLOCATION_FAILED;
         }
         RKSurface *surf = &d->surfaces[i];     /* claimed and zeroed above */
@@ -1595,16 +1599,7 @@ static VAStatus create_surfaces_impl(VADriverContextP ctx,
             else ist = surface_import(surf, &imports[s], ihs, ivs, (unsigned)height);
             if (ist != VA_STATUS_SUCCESS) {
                 /* all or nothing, as for an allocation failure below: give back the surfaces made so far */
-                for (int j = 0; j < allocated; j++) {
-                    unsigned idx = ids[j] - SURFACE_ID_BASE;
-                    RKSurface *rb = &d->surfaces[idx];
-                    if (rb->prime_fd >= 0) close(rb->prime_fd);
-                    if (rb->priv_buf)   mpp_buffer_put(rb->priv_buf);
-                    if (rb->priv_group) mpp_buffer_group_put(rb->priv_group);
-                    pthread_mutex_destroy(&rb->lock);
-                    pthread_cond_destroy(&rb->cond);
-                    surface_slot_release(d, rb);
-                }
+                surfaces_rollback(d, ids, allocated);
                 surface_slot_release(d, surf);
                 return ist;
             }
@@ -1615,27 +1610,28 @@ static VAStatus create_surfaces_impl(VADriverContextP ctx,
         /* Pre-allocate placeholder DMA-BUF so ExportSurfaceHandle succeeds
          * before any decode (e.g. Firefox's DMABUF capability probe). */
         {
-            unsigned hs = (unsigned)((width  + 63) & ~63);
-            unsigned vs = (unsigned)((height + 15) & ~15);
+            /* the rest of the driver does the layout arithmetic in int (as rk_import_layout checks for an import) */
+            bool sane = width > 0 && height > 0 && width <= INT_MAX - 63 && height <= INT_MAX - 15;
+            unsigned hs = sane ? ((unsigned)width  + 63u) & ~63u : 0;
+            unsigned vs = sane ? ((unsigned)height + 15u) & ~15u : 0;
+            size_t   size = (uint64_t)hs * vs * 3 <= (uint64_t)INT_MAX ? (size_t)hs * vs * 3 : 0;
             MppBufferGroup grp = NULL;
             MppBuffer      buf = NULL;
-            if (mpp_buffer_group_get_internal(&grp, MPP_BUFFER_TYPE_DRM) == MPP_OK &&
-                mpp_buffer_get(grp, &buf, hs * vs * 3) == MPP_OK) {
+            int dup_fd = -1;
+            if (size && mpp_buffer_group_get_internal(&grp, MPP_BUFFER_TYPE_DRM) == MPP_OK &&
+                mpp_buffer_get(grp, &buf, size) == MPP_OK) {
                 int raw_fd = mpp_buffer_get_fd(buf);
-                int dup_fd = (raw_fd > 0) ? dup(raw_fd) : -1;
-                if (dup_fd > 0) {
-                    surf->priv_group = grp;
-                    surf->priv_buf   = buf;
-                    surf->prime_fd   = dup_fd;
-                    surf->hstride    = (int)hs;
-                    surf->vstride    = (int)vs;
-                    LOG("CreateSurfaces: surface %ux%u placeholder prime_fd=%d rt10=%d",
-                        (unsigned)width, (unsigned)height, surf->prime_fd, rt_10bit);
-                } else {
-                    LOG("CreateSurfaces: mpp_buffer_get_fd failed (raw_fd=%d), no placeholder", raw_fd);
-                    mpp_buffer_put(buf);
-                    mpp_buffer_group_put(grp);
-                }
+                dup_fd = raw_fd > 0 ? fcntl(raw_fd, F_DUPFD_CLOEXEC, 3) : -1;
+                if (dup_fd < 0) LOG("CreateSurfaces: no fd for the placeholder (MPP's fd %d, errno %d)", raw_fd, errno);
+            }
+            if (dup_fd >= 0) {
+                surf->priv_group = grp;
+                surf->priv_buf   = buf;
+                surf->prime_fd   = dup_fd;
+                surf->hstride    = (int)hs;
+                surf->vstride    = (int)vs;
+                LOG("CreateSurfaces: surface %ux%u placeholder prime_fd=%d rt10=%d",
+                    (unsigned)width, (unsigned)height, surf->prime_fd, rt_10bit);
             } else {
                 if (buf) mpp_buffer_put(buf);
                 if (grp) mpp_buffer_group_put(grp);
@@ -1646,18 +1642,9 @@ static VAStatus create_surfaces_impl(VADriverContextP ctx,
                  * exhausted by too many large surfaces (dmesg:
                  * rockchip_gem_iommu_map ENOSPC). */
                 LOG("CreateSurfaces: placeholder alloc FAILED for surface #%d "
-                    "(%ux%u, %u bytes) — returning VA_STATUS_ERROR_ALLOCATION_FAILED",
-                    s + 1, hs, vs, hs * vs * 3);
-                for (int j = 0; j < allocated; j++) {
-                    unsigned idx = ids[j] - SURFACE_ID_BASE;
-                    RKSurface *rb = &d->surfaces[idx];
-                    if (rb->prime_fd >= 0) close(rb->prime_fd);
-                    if (rb->priv_buf)   mpp_buffer_put(rb->priv_buf);
-                    if (rb->priv_group) mpp_buffer_group_put(rb->priv_group);
-                    pthread_mutex_destroy(&rb->lock);
-                    pthread_cond_destroy(&rb->cond);
-                    surface_slot_release(d, rb);
-                }
+                    "(%dx%d, layout %ux%u) — returning VA_STATUS_ERROR_ALLOCATION_FAILED",
+                    s + 1, width, height, hs, vs);
+                surfaces_rollback(d, ids, allocated);
                 surface_slot_release(d, surf);
                 return VA_STATUS_ERROR_ALLOCATION_FAILED;
             }
