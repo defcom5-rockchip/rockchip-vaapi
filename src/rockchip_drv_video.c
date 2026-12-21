@@ -3814,7 +3814,7 @@ static VAStatus do_av1_decode_locked(RKContext *c, RKDriver *d) {
           (FFmpeg/GStreamer: one pair per tile group; Chromium: one parameter buffer per tile, one data buffer) */
     typeof(c->av1_pending) *p = &c->av1_pending;
     p->valid = false; p->forced = false; p->held = false; p->ntiles = 0; p->tiles_len = 0;
-    int data_pos[64], n_data = 0;
+    int data_pos[sizeof c->pending / sizeof c->pending[0]], n_data = 0;   /* at most every pending buffer */
     for (int i = 0; i < c->n_pending; i++) { RKBuffer *b = buffer_by_id(d, c->pending[i]); if (b && b->type == VASliceDataBufferType) data_pos[n_data++] = i; }
     size_t need = 0;
     for (int i = 0; i < c->n_pending; i++) {
