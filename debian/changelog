@@ -1,3 +1,25 @@
+rockchip-vaapi (6.0.0-1) resolute; urgency=medium
+
+  * Release 6.0.0 Number Nine "Imagine 128" (5.0.0's name, kept): the
+    RGA's 10-bit repack is checked before it is trusted (KI-28, issue #4).
+  * RGA3 writes P010 only when librga and the kernel's RGA3 driver both
+    pass its 10-bit mode on (airockchip/librga#45). With a librga that does
+    not, such as Rockchip's stock librga 1.10.3, the blit reports success
+    but writes packed NV15, and every 10-bit picture showed green and
+    purple, squeezed to the left. The first picture the RGA converts in a
+    process is now compared with the CPU repack (the first and last row of
+    each plane); on a mismatch the driver logs it and repacks 10-bit on the
+    CPU from that picture on. Only the driver's own buffers are read.
+  * Measured on an Orange Pi 5 Plus (Plaid Pi Plus 8.5, kernel
+    6.1.191-vendor-rk35xx, MPP +pd36) with this package's driver binary,
+    through FFmpeg 8.0.1, every frame against FFmpeg's software decoders:
+    with the image's librga (2.2.0+git20260725) 60 of 60 on the RGA lane
+    for 10-bit AV1 at 720p, 1080p, 1440p and 2160p and 10-bit HEVC and VP9
+    at 1440p; with librga 1.10.3, 5.5.0 matched 0 of 60 in 10-bit AV1
+    (1440p, 2160p), HEVC and VP9, and 6.0.0 matches 60 of 60.
+
+ -- defcom5-rockchip <286489597+defcom5-rockchip@users.noreply.github.com>  Mon, 21 Dec 2026 01:38:28 +0000
+
 rockchip-vaapi (5.5.0-1) resolute; urgency=medium
 
   * Release 5.5.0 Number Nine "Imagine 128" (5.0.0's name, kept): video
