@@ -2334,7 +2334,8 @@ static int rk_copy_into_surface(MppFrame frame, RKSurface *s, VASurfaceID sid, M
         size_t row = i10 ? ((size_t)copy_w * 10 + 7) / 8 : (size_t)copy_w;
         size_t uv_row = i10 ? ((size_t)uv_w * 10 + 7) / 8 : (size_t)uv_w;
         size_t end = (size_t)(copy_h - 1) * src_hs + row;
-        if (!mono && uv_h) end = (size_t)src_hs * src_vs + (size_t)(uv_h - 1) * src_hs + uv_row;
+        size_t uv_end = !mono && uv_h ? (size_t)src_hs * src_vs + (size_t)(uv_h - 1) * src_hs + uv_row : 0;
+        if (uv_end > end) end = uv_end;
         if (end > mpp_buffer_get_size(buf)) {
             LOG("assign_mpp_frame: WARNING surface=0x%x: a %dx%d picture at stride %dx%d does not fit MPP's buffer of %zu bytes -- not written",
                 (unsigned)sid, copy_w, copy_h, src_hs, src_vs, mpp_buffer_get_size(buf));
