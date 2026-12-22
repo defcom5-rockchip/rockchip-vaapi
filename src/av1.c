@@ -29,6 +29,7 @@ int av1_seq_from_va(const VADecPictureParameterBufferAV1 *pp, GstAV1SequenceHead
     if (pp->profile != 0) return -1;                                   /* Profile0 (4:2:0) only; MPP has no 4:4:4 */
     if (pp->seq_info_fields.fields.mono_chrome) return -1;             /* MPP rejects monochrome */
     if (pp->bit_depth_idx > 1) return -1;                              /* 12-bit */
+    if (pp->seq_info_fields.fields.enable_order_hint && pp->order_hint_bits_minus_1 > 7) return -1;   /* f(3); rel_dist() shifts by it; may be junk when order hints are off */
     seq->seq_profile = 0;
     seq->still_picture = pp->seq_info_fields.fields.still_picture;
     seq->reduced_still_picture_header = 0;
@@ -177,6 +178,9 @@ int av1_frame_from_va(const VADecPictureParameterBufferAV1 *pp, const GstAV1Sequ
                                                                            refresh; not produced by the encoders we meet — refused */
     fh->order_hint = pp->order_hint;
     fh->primary_ref_frame = (fh->frame_is_intra || fh->error_resilient_mode) ? GST_AV1_PRIMARY_REF_NONE : pp->primary_ref_frame;
+    if (fh->primary_ref_frame > GST_AV1_PRIMARY_REF_NONE || pp->cdef_bits > 3) return -1;   /* f(3) and f(2) in the spec; they index arrays
+                                                                           below and in the writer.  Checked on the value in use: a client
+                                                                           may leave primary_ref_frame unset for an intra picture */
     fh->buffer_removal_time_present_flag = 0;
     fh->refresh_frame_flags = (fh->frame_type == GST_AV1_KEY_FRAME && fh->show_frame) ? 0xff : refresh_frame_flags;
     if (fh->frame_type == GST_AV1_INTRA_ONLY_FRAME && fh->refresh_frame_flags == 0xff) return -1;   /* spec forbids */
@@ -223,7 +227,7 @@ int av1_frame_from_va(const VADecPictureParameterBufferAV1 *pp, const GstAV1Sequ
            "shall be ignored" then.  MPP loads them from its own reference state (the flag is passed through); for our
            own lossless derivation below take them from what that reference carried. */
         sg->segmentation_update_data = (fh->primary_ref_frame == GST_AV1_PRIMARY_REF_NONE) ? 1 : pp->seg_info.segment_info_fields.bits.update_data;
-        const Av1RefInfo *pr = (!sg->segmentation_update_data && fh->primary_ref_frame != GST_AV1_PRIMARY_REF_NONE) ? &refs[pp->ref_frame_idx[fh->primary_ref_frame]] : NULL;
+        const Av1RefInfo *pr = (!sg->segmentation_update_data && fh->primary_ref_frame != GST_AV1_PRIMARY_REF_NONE) ? &refs[fh->ref_frame_idx[fh->primary_ref_frame]] : NULL;
         if (pr && !pr->valid) pr = NULL;
         for (int i = 0; i < 8; i++) for (int j = 0; j < 8; j++) {
             sg->feature_enabled[i][j] = pr ? pr->feature_enabled[i][j] : (pp->seg_info.feature_mask[i] >> j) & 1;

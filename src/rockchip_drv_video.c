@@ -3599,7 +3599,7 @@ static VAStatus av1_submit(RKContext *c, RKDriver *d, uint8_t mask, bool force_s
     if (!buf) return VA_STATUS_ERROR_ALLOCATION_FAILED;
     size_t n = 0;
     if (!c->av1_seq_sent || !av1_seq_matches(pp, &c->av1_seq)) {
-        if (av1_seq_from_va(pp, &c->av1_seq) < 0) { LOG("av1: unsupported sequence (profile/depth/chroma)"); free(buf); return VA_STATUS_ERROR_UNSUPPORTED_PROFILE; }
+        if (av1_seq_from_va(pp, &c->av1_seq) < 0) { LOG("av1: unsupported sequence (profile/depth/chroma, or an order-hint width out of range)"); free(buf); return VA_STATUS_ERROR_UNSUPPORTED_PROFILE; }
         size_t sn = av1_write_seq_obu(&c->av1_seq, buf, cap);
         if (!sn) { free(buf); return VA_STATUS_ERROR_DECODING_ERROR; }
         n += sn; c->av1_seq_sent = true;
@@ -3611,7 +3611,7 @@ static VAStatus av1_submit(RKContext *c, RKDriver *d, uint8_t mask, bool force_s
        later if the successor shows it was a reference */
     if (force_show) hidden = false;
     bool resub = p->forced;                       /* second submission: the slot refresh only, the picture was output already */
-    if (av1_frame_from_va(pp, &c->av1_seq, refs, mask, &fh) < 0) { LOG("av1: frame uses an unsupported feature (superres/large-scale tile/intra-only refresh/switch frame)"); free(buf); return VA_STATUS_ERROR_DECODING_ERROR; }
+    if (av1_frame_from_va(pp, &c->av1_seq, refs, mask, &fh) < 0) { LOG("av1: frame uses an unsupported feature (superres/large-scale tile/intra-only refresh/switch frame) or a header field is out of range"); free(buf); return VA_STATUS_ERROR_DECODING_ERROR; }
     if (force_show && !fh.show_frame) {
         fh.show_frame = 1; fh.showable_frame = 0;
         /* a hidden KEY shown early would refresh every slot (shown KEY semantics): decode it as INTRA_ONLY instead —
