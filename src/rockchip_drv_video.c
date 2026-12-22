@@ -3218,6 +3218,7 @@ static VAStatus do_generic_decode(RKContext *c, RKDriver *d)
                rewritten below. */
             LOG("do_hevc: PPS could not be written (%d): picture refused", n);
             free(pkt_data);
+            c->sps_sent = false;               /* what this packet held never reaches MPP: the next picture sends it */
             RKSurface *tgt = surface_by_id(d, c->render_target);
             if (tgt) { pthread_mutex_lock(&tgt->lock); tgt->decoded = true; pthread_cond_broadcast(&tgt->cond); pthread_mutex_unlock(&tgt->lock); }
             return VA_STATUS_ERROR_DECODING_ERROR;
@@ -3257,6 +3258,7 @@ static VAStatus do_generic_decode(RKContext *c, RKDriver *d)
                     c->hevc_rewrite_warned = true;
                 }
                 free(rew); free(pkt_data);
+                c->sps_sent = false;           /* what this packet held never reaches MPP: the next picture sends it */
                 /* nothing will come out of MPP for this picture: release a client that syncs the surface */
                 RKSurface *tgt = surface_by_id(d, c->render_target);
                 if (tgt) { pthread_mutex_lock(&tgt->lock); tgt->decoded = true; pthread_cond_broadcast(&tgt->cond); pthread_mutex_unlock(&tgt->lock); }
