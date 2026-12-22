@@ -64,21 +64,26 @@ struct dma_buf_import_sync_file { __u32 flags; __s32 fd; };
 #include <rga/RgaUtils.h>
 /* The RGA does not take part in dma-buf implicit fencing.  Before it rewrites
  * a buffer the compositor may still be reading, export that buffer's fences
- * as a sync_file and hand it to the RGA job as in_fence_fd; the RGA then
- * waits for the GPU to finish with the buffer.  Kernel 6.1 supports the ioctl
- * (verified on the BSP kernel); where the GPU driver sets no fences the
- * sync_file is already signalled and this costs nothing.  -1 = no fence.
+ * as a sync_file and hand it to the RGA job as in_fence_fd (-1 = no fence).
  * The RGA is a WRITER of the destination, so it asks with DMA_BUF_SYNC_WRITE:
  * on 6.1 (dma-buf.c, dma_resv_usage_rw) that returns every fence on the
- * buffer, the GPU's read fences included; SYNC_READ returned only the write
- * fences, so until 4.5.0 the RGA could overwrite a buffer the GPU was still
- * sampling.
- * `no_infence`: a fenced copy, or an AV1 copy into a buffer the client holds
- * in fence mode (RKVA_FENCE, see "write fence" below).  Then no in-fence at
- * all: the export could hand the RGA one of our own write fences
- * to wait on (ours, or one a GPU reader of this buffer is queued behind),
- * which only our output thread signals; the wait for the buffer's readers is
- * done before the copy in that mode (assign_mpp_frame). */
+ * buffer, the GPU's read fences included (SYNC_READ, until 4.5.0, returned
+ * only the write fences).  But the BSP RGA driver honours the in-fence only
+ * for RGA_BLIT_ASYNC jobs (rga3/rga_job.c, rga_request_submit), and these
+ * blits are synchronous: on that kernel it holds nothing back (measured
+ * 2026-12-22: a compositor still reading the buffer saw it rewritten).  The
+ * decode copy into a surface's own buffer therefore waits for the readers
+ * itself (assign_mpp_frame), except, outside fence mode, for a surface exported
+ * before its first decode (Chromium, GStreamer); the late copy of a held
+ * zero-copy picture (surface_zc_materialize) does not wait either.  The
+ * in-fence stays for the copies that do not wait themselves: it costs one
+ * ioctl, and an RGA that runs the job asynchronously honours it.
+ * `no_infence`: a fenced copy, an AV1 copy into a buffer the client holds in
+ * fence mode (RKVA_FENCE, see "write fence" below), or a copy that waited for
+ * the readers itself.  In the first two the export could hand the RGA one of
+ * our own write fences to wait on (ours, or one a GPU reader of this buffer is
+ * queued behind), which only our output thread signals; the wait for the
+ * buffer's readers is done before the copy in that mode (assign_mpp_frame). */
 static int rga_read_fence(int dmabuf_fd, bool no_infence)
 {
     struct dma_buf_export_sync_file ex = { .flags = DMA_BUF_SYNC_WRITE, .fd = -1 };
@@ -366,6 +371,7 @@ static unsigned g_ctx_life;   /* source of RKContext.life */
 #define FENCE_READER_MS 40    /* unfenced write into a client's buffer: longest wait for its GPU readers before our pending fences
                                  are released to break a cycle (see assign_mpp_frame) ... */
 #define FENCE_READER_MS2 200  /* ... and after that release, before the write goes ahead regardless */
+#define COPY_READER_MS 40     /* decode copy into a surface's own buffer: longest wait for its GPU readers, per copy */
 /* AV1 start window (see av1_pace): shown pictures of a new decoder that EndPicture decodes and waits for itself */
 #define PACE_START_ALL (1 << 29)   /* RKVA_PACE_START=all: every shown picture */
 static int pace_start_ms(void) {   /* RKVA_PACE_START_MS: the window also lasts at least this long */
@@ -447,9 +453,11 @@ typedef struct {
                               PTS high word so an output still in flight for its previous picture cannot complete the
                               new one (assign_mpp_frame drops it) */
     uint8_t      av1_mask; /* AV1: refresh_frame_flags it was submitted with (0xff = full refresh) */
-    /* Threads waiting on `cond` or polling this surface (vaSyncSurface, AV1 pacing), under `lock`.  DestroySurfaces
+    /* Threads waiting on `cond` or polling this surface (vaSyncSurface, AV1 pacing), or a thread routing a picture
+       that waits for the GPU readers of its buffer (assign_mpp_frame), under `lock`.  DestroySurfaces
        sets `dying`, broadcasts and waits until `waiters` is 0 before it destroys `cond` and `lock`; a waiter leaves
-       as soon as it sees `dying`, and the last one out broadcasts. */
+       as soon as it sees `dying` (the routing thread only after its poll, so at most COPY_READER_MS later), and the
+       last one out broadcasts. */
     int          waiters;
     bool         dying;
     bool         pre_exported;   /* exported before anything was decoded into it (Chromium's import at creation) */
@@ -2356,8 +2364,10 @@ static int rk_copy_into_surface(MppFrame frame, RKSurface *s, VASurfaceID sid, M
        these kernels, so a fast RGA rewrite of a buffer the compositor may
        still be reading can tear; the 6 ms memcpy rarely collided, the 1 ms
        blit can.  Reported as intermittent artifacts in Chrome after long
-       8-bit VP9 sessions with 2.2.0-rc1.  Until the copy is fenced, 8-bit
-       stays opt-in. */
+       8-bit VP9 sessions with 2.2.0-rc1.  8-bit stays opt-in: the in-fence
+       passed below holds nothing back (rga_read_fence), and the decode copy's
+       own wait for the readers (assign_mpp_frame) is not measured with it and
+       does not cover pre-exported surfaces (Chromium). */
     const char *rga_sw = getenv("RKVA_RGA_COPY");
     bool rga_off    = (rga_sw && rga_sw[0] == '0');
     bool rga_8bit   = (rga_sw && rga_sw[0] == '1');
@@ -2380,7 +2390,7 @@ static int rk_copy_into_surface(MppFrame frame, RKSurface *s, VASurfaceID sid, M
             int fence = rga_read_fence(dfd, no_infence);
             rd.in_fence_fd = fence;
             if (c_RkRgaBlit(&rs, &rd, NULL) == 0)
-                copied = 2;   /* 2 = RGA hardware blit (fenced) */
+                copied = 2;   /* 2 = RGA hardware blit */
             rga_fence_done(fence);
         }
     }
@@ -2692,6 +2702,7 @@ static void assign_mpp_frame(MppFrame frame, RKContext *c, RKDriver *d)
     int sync_fd = (dbuf && s->imported) ? mpp_buffer_get_fd(dbuf) : -1;
     bool live = c->fence_on;                     /* where fences can exist; else 4.5.0's path */
     long long readers_us = -1;
+    bool own_wait = false;                       /* this copy waited for its own buffer's readers (no RGA in-fence) */
     if (fenced && snap >= 0) {
         /* fenced through a sync file because GPU jobs still read the buffer at attach: wait for exactly those.  They
            were submitted before our fence existed, so none can wait on a fence this thread signals later; the bound
@@ -2720,10 +2731,56 @@ static void assign_mpp_frame(MppFrame frame, RKContext *c, RKDriver *d)
             if (!dmabuf_idle_wait(wfd, FENCE_READER_MS2) && c->fence_cycle <= 5)
                 LOG("assign_mpp_frame: surface=0x%x still busy %d ms after releasing our fences: writing anyway", (unsigned)sid, FENCE_READER_MS2);
         }
+    } else if (dbuf && !s->imported && !s->pre_exported) {
+        /* The surface's own buffer, which the client may have exported (mpv, Firefox): a GPU job of the compositor
+           or of the client's own GL can still be reading the picture this surface held before.  Mesa's Panfrost
+           driver puts a READ fence on a shared buffer with each job that reads it, and a writer has to wait for it:
+           the CPU repack and memcpy never did, and the RGA lane's in-fence holds nothing back (rga_read_fence).  With
+           mpv --vo=dmabuf-wayland under KWin a 10-bit 4K60 picture was shown as two pictures, the older one at the
+           top left, the newer one on the right side and at the bottom (2026-12-22).  Bounded, COPY_READER_MS per routed picture, because out_lock is held and
+           EndPicture waits with it (without the output thread a client's drain routes several pictures per hold);
+           none of our fences is on this buffer, and a reader that waits on one of ours on another buffer is cut off
+           by the bound.  Past it the copy writes anyway.  The RGA gets no in-fence here: this wait is the only one.
+           While waiting this thread counts as one of the surface's waiters: a DestroySurfaces from a decoder that
+           took the surface meanwhile does not take this out_lock.  Not for a surface exported before its first
+           decode (Chromium, GStreamer; they keep the 7.0.0 path): Chromium holds its VA lock across EndPicture, so
+           beside an AV1 decoder in fence mode on the same page the wait could sit behind our own write fence until
+           the bound. */
+        own_wait = true;
+        int wfd = mpp_buffer_get_fd(dbuf);
+        if (!dmabuf_idle_wait(wfd, 0)) {
+            pthread_mutex_lock(&s->lock);
+            bool gone = s->dying || (tagged && pgen != s->gen);
+            if (!gone) s->waiters++;
+            pthread_mutex_unlock(&s->lock);
+            long long t0 = rk_now_us();
+            bool late = !gone && !dmabuf_idle_wait(wfd, COPY_READER_MS);
+            readers_us = rk_now_us() - t0;
+            if (!gone) {
+                pthread_mutex_lock(&s->lock);
+                gone = s->dying || (tagged && pgen != s->gen);
+                if (--s->waiters == 0 && s->dying) pthread_cond_broadcast(&s->cond);
+                pthread_mutex_unlock(&s->lock);
+            }
+            if (gone) {                          /* re-targeted by another decoder, or destroyed, meanwhile: stale */
+                mpp_buffer_put(dbuf);
+                LOG("assign_mpp_frame: surface=0x%x re-targeted or destroyed during the wait for its readers (gen %u): dropped",
+                    (unsigned)sid, pgen);
+                mpp_frame_deinit(&frame);
+                return;
+            }
+            if (late) {
+                static unsigned nlate;
+                unsigned n = __atomic_add_fetch(&nlate, 1, __ATOMIC_RELAXED);
+                if (n <= 5 || n % 100 == 0)
+                    LOG("assign_mpp_frame: surface=0x%x its buffer still busy after %lld us: writing anyway (%u so far)",
+                        (unsigned)sid, readers_us, n);
+            }
+        }
     } else import_cpu_access(sync_fd, true);
     /* no RGA in-fence while fenced, nor for a buffer the client holds in fence mode (the wait above did it): it could
-       be one of our own.  A plain surface (Firefox, mpv) carries no fence of ours and keeps the in-fence. */
-    bool no_infence = fenced || (live && (s->imported || s->pre_exported));
+       be one of our own; nor where this copy waited for its own buffer's readers itself. */
+    bool no_infence = fenced || (live && (s->imported || s->pre_exported)) || own_wait;
     int copied = rk_copy_into_surface(frame, s, sid, dbuf, dhs, dvs, no_infence, &copy_w, &copy_h);
     import_cpu_access(sync_fd, false);
     if (dbuf) mpp_buffer_put(dbuf);
@@ -2761,7 +2818,8 @@ static void assign_mpp_frame(MppFrame frame, RKContext *c, RKDriver *d)
     s->decoded  = true;
     pthread_cond_broadcast(&s->cond);
     pthread_mutex_unlock(&s->lock);
-    char rbuf[32] = "";                          /* a sync-file-fenced copy: how long it waited for the readers */
+    char rbuf[32] = "";                          /* a sync-file-fenced copy, or a copy into a surface's own buffer that
+                                                    found it busy: how long it waited for the readers */
     if (readers_us >= 0) snprintf(rbuf, sizeof rbuf, " readers_us=%lld", readers_us);
     LOG("assign_mpp_frame: surface=0x%x prime_fd=%d MPP %dx%d stride=%dx%d fmt=0x%x mode=0x%x copied=%d copy_us=%lld%s%s",
         (unsigned)sid, s->prime_fd, fwidth, fheight, fhs, fvs, (unsigned)ffmt, fmode, copied, t_copy1 - t_copy0, rbuf, fenced ? " fenced" : busy ? " unfenced-busy" : "");
