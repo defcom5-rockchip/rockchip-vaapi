@@ -1,9 +1,17 @@
+# MPP_CFLAGS / MPP_LIBS override where MPP comes from, RGA_CFLAGS / RGA_LIBS (below) do the same for librga; with
+# static libraries and EXPORT_MAP=debian/rockchip-vaapi.map the driver carries both and exports only its entry point.
+MPP_CFLAGS ?= -I/usr/include/rockchip
+MPP_LIBS   ?= -lrockchip_mpp
+
 CC      := gcc
 CFLAGS  := -O2 -Wall -Wextra -fPIC -shared \
            $(shell pkg-config --cflags libva 2>/dev/null) \
-           -I/usr/include/rockchip
+           $(MPP_CFLAGS)
 LDFLAGS := $(shell pkg-config --libs libva 2>/dev/null) \
-           -lrockchip_mpp -lpthread -ldl -Wl,-z,defs
+           $(MPP_LIBS) -lpthread -ldl -Wl,-z,defs
+ifneq ($(EXPORT_MAP),)
+LDFLAGS += -Wl,--version-script=$(EXPORT_MAP)
+endif
 
 # RK3588 RGA 2D engine: the 10-bit NV15 -> P010 conversion and the optional 8-bit copy run on it.
 #   RGA=required (default)  stop when librga is missing, so a build never silently loses the RGA lane

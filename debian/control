@@ -16,9 +16,8 @@ Package: rockchip-vaapi
 Architecture: arm64
 Depends: ${shlibs:Depends}, ${misc:Depends},
          libva2 (>= 2.20.0),
-         librockchip-mpp1 (>= 1.5.0),
-         librga2 (>= 2.2.0)
-Recommends: librockchip-mpp1 (>= 1.5.0+git20260805.a8b19653+ds-0ubuntu1~rk1+pd32~)
+         ${rkva:Depends}
+Recommends: ${rkva:Recommends}
 Provides: rockchip-vaapi-driver (= ${binary:Version})
 Replaces: rockchip-vaapi-driver
 Conflicts: rockchip-vaapi-driver
