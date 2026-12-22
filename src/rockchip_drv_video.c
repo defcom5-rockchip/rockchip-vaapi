@@ -4867,7 +4867,7 @@ static VAStatus rk_DeriveImage(VADriverContextP ctx,
     free(b->data);
     b->data     = ptr;          /* alias the decoded surface */
     b->borrowed = true;
-    b->size     = (unsigned int)(hs * vs * 3 / 2);
+    b->size     = (unsigned int)((size_t)hs * vs * 3 / 2);   /* a 10-bit row is twice as long: past int before the buffer's size is */
     /* an imported surface: the client's buffer may end before vstride / 2 chroma rows */
     if (s->imported && (size_t)b->size > s->imp_size) b->size = (unsigned int)s->imp_size;
 
