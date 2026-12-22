@@ -3612,11 +3612,13 @@ static VAStatus av1_submit(RKContext *c, RKDriver *d, uint8_t mask, bool force_s
     uint8_t *buf = malloc(cap);
     if (!buf) return VA_STATUS_ERROR_ALLOCATION_FAILED;
     size_t n = 0;
-    if (!c->av1_seq_sent || !av1_seq_matches(pp, &c->av1_seq)) {
+    bool seq_new = !c->av1_seq_sent || !av1_seq_matches(pp, &c->av1_seq);
+    if (seq_new) {
+        c->av1_seq_sent = false;                  /* sent once this packet is handed over, below */
         if (av1_seq_from_va(pp, &c->av1_seq) < 0) { LOG("av1: unsupported sequence (profile/depth/chroma, or an order-hint width out of range)"); free(buf); return VA_STATUS_ERROR_UNSUPPORTED_PROFILE; }
         size_t sn = av1_write_seq_obu(&c->av1_seq, buf, cap);
         if (!sn) { free(buf); return VA_STATUS_ERROR_DECODING_ERROR; }
-        n += sn; c->av1_seq_sent = true;
+        n += sn;
         LOG("av1: sequence header %zu bytes (%ux%u %d-bit)", sn, c->av1_seq.max_frame_width_minus_1 + 1, c->av1_seq.max_frame_height_minus_1 + 1, c->av1_seq.bit_depth);
     }
     GstAV1FrameHeaderOBU fh;
@@ -3651,6 +3653,7 @@ static VAStatus av1_submit(RKContext *c, RKDriver *d, uint8_t mask, bool force_s
     if (dump) { FILE *df = fopen(dump, "ab"); if (df) { fwrite(buf, 1, n, df); fclose(df); } }
     VAStatus st = av1_put_take(c, d, buf, n, p->out_surface, p->out_gen, !hidden);
     buf = NULL;                                   /* owned by the submit queue now */
+    if (seq_new && st == VA_STATUS_SUCCESS) c->av1_seq_sent = true;
     if (st == VA_STATUS_SUCCESS && !resub && hidden && mask && fh.frame_type == GST_AV1_KEY_FRAME) {
         /* A hidden KEY frame (libaom forward keyframes, Chromium 48delayed): show_existing of a KEY makes the decoder
            refresh every slot and reset — the stream only does that when it really shows it later.  For the client's
