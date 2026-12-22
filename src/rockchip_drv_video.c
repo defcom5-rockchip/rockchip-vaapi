@@ -151,7 +151,7 @@ static inline bool rga_legacy_init(void)
 static FILE *g_log_fp = NULL;
 static void log_init(void) {
     const char *p = getenv("RK_VAAPI_LOG");
-    if (p && *p) g_log_fp = fopen(p, "a");
+    if (!g_log_fp && p && *p) g_log_fp = fopen(p, "a");
 }
 #include <time.h>
 #include <sys/syscall.h>
