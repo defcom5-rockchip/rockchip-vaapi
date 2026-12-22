@@ -4653,9 +4653,11 @@ static VAStatus rk_ExportSurfaceHandle(VADriverContextP ctx,
     bool needs_sync = !s->decoded && (s->ctx_id != 0);
     VAContextID pcid = s->ctx_id;
     pthread_mutex_unlock(&s->lock);
-    if (needs_sync)
+    if (needs_sync) {
         rk_sync_wait(ctx, id);
-    else if (pcid)
+        s = surface_by_id(d, id);    /* the wait may have outlived the surface */
+        if (!s) return VA_STATUS_ERROR_INVALID_SURFACE;
+    } else if (pcid)
         pace_note_wait(d, pcid);     /* a re-export after decoding is a wait too: the client takes the picture now */
     /* A writable export never gets MPP's buffer: that frame may be one of MPP's reference pictures.  Copy it into the
        surface's own buffer and export that (a read-only export handed out earlier keeps the frame alive). */
