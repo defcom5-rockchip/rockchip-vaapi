@@ -53,7 +53,7 @@ int av1_seq_from_va(const VADecPictureParameterBufferAV1 *pp, GstAV1SequenceHead
     seq->seq_force_screen_content_tools = GST_AV1_SELECT_SCREEN_CONTENT_TOOLS;
     seq->seq_choose_integer_mv = 1;
     seq->seq_force_integer_mv = GST_AV1_SELECT_INTEGER_MV;
-    seq->order_hint_bits_minus_1 = pp->order_hint_bits_minus_1;
+    seq->order_hint_bits_minus_1 = seq->enable_order_hint ? pp->order_hint_bits_minus_1 : -1;   /* the writer sizes order_hint by it: -1 = no bits */
     seq->order_hint_bits = seq->enable_order_hint ? pp->order_hint_bits_minus_1 + 1 : 0;
     seq->enable_superres = 1;
     seq->enable_cdef = pp->seq_info_fields.fields.enable_cdef;
@@ -87,7 +87,7 @@ bool av1_seq_matches(const VADecPictureParameterBufferAV1 *pp, const GstAV1Seque
            seq->bit_depth == (pp->bit_depth_idx ? 10 : 8) &&
            seq->use_128x128_superblock == pp->seq_info_fields.fields.use_128x128_superblock &&
            seq->enable_order_hint == pp->seq_info_fields.fields.enable_order_hint &&
-           seq->order_hint_bits_minus_1 == pp->order_hint_bits_minus_1 &&
+           (!seq->enable_order_hint || seq->order_hint_bits_minus_1 == pp->order_hint_bits_minus_1) &&
            seq->enable_cdef == pp->seq_info_fields.fields.enable_cdef &&
            seq->enable_filter_intra == pp->seq_info_fields.fields.enable_filter_intra &&
            seq->enable_intra_edge_filter == pp->seq_info_fields.fields.enable_intra_edge_filter &&
