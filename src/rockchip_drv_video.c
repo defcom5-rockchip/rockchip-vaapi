@@ -1962,15 +1962,11 @@ static VAStatus rk_DestroyContext(VADriverContextP ctx, VAContextID id) {
         RKSurface *ws = &d->surfaces[i];
         if (!ws->used || ws->ctx_id != id) continue;
         pthread_mutex_lock(&ws->lock);
-        /* Context ids are slot numbers and the next decoder gets this one again.  A surface that outlives its decoder
-           (a frame the client still shows) would then name the new decoder: a vaSyncSurface or an export of it
-           counted as that decoder's client waiting on its pictures (pace_note_wait: AV1 start window and pacing off)
-           and DestroySurfaces took its out_lock; one still waiting for a picture waited the whole timeout on a
-           decoder that never had it.  No surface needs this context any more, so each lets go of the id.  One whose
-           picture is finished reads and exports exactly as before; one whose picture this teardown dropped is
-           marked, so that a sync on it goes on reporting the decode error.
-           The id is compared again here, under the surface's lock: the test above ran without it, and another
-           decoder may have taken the surface (BeginPicture) since. */
+        /* Context ids are slot numbers and the next decoder gets this one again, so a surface that outlives its decoder
+           (a frame the client still shows) lets go of the id here.  One whose picture is finished reads and exports as
+           before; one whose picture this teardown dropped is marked, so that a sync on it reports the decode error.
+           The id is compared again under the surface's lock: the test above ran without it, and another decoder may
+           have taken the surface (BeginPicture) since. */
         if (ws->ctx_id == id) {
             if (!ws->decoded) ws->decode_failed = true;
             ws->ctx_id = 0;
@@ -2410,15 +2406,14 @@ static int rk_copy_into_surface(MppFrame frame, RKSurface *s, VASurfaceID sid, M
         if (!(sw && sw[0] == '0')) {
             int sfd = mpp_buffer_get_fd(buf);
             int dfd = mpp_buffer_get_fd(dbuf);
-            int src_bs = src_hs;             /* MPP's hor_stride: bytes per packed row */
-            size_t need_src = (size_t)src_bs * src_vs * 3 / 2;
+            size_t need_src = (size_t)src_hs * src_vs * 3 / 2;
             size_t need_dst = (size_t)dst_hs * 2 * dst_vs * 3 / 2;
             if (rga_legacy_init() && sfd > 0 && dfd > 0 &&
                 mpp_buffer_get_size(buf) >= need_src && mpp_buffer_get_size(dbuf) >= need_dst &&
-                rga3_stride_ok(src_bs, src_vs, true) && rga3_stride_ok(dst_hs * 2, dst_vs, true)) {
+                rga3_stride_ok(src_hs, src_vs, true) && rga3_stride_ok(dst_hs * 2, dst_vs, true)) {
                 rga_info_t rs = {0}, rd = {0};
                 rs.fd = sfd; rs.mmuFlag = 1;
-                rga_set_rect(&rs.rect, 0, 0, copy_w, copy_h, src_bs, src_vs,
+                rga_set_rect(&rs.rect, 0, 0, copy_w, copy_h, src_hs, src_vs,
                              RK_FORMAT_YCbCr_420_SP_10B);
                 rd.fd = dfd; rd.mmuFlag = 1; rd.core = RGA3_CORES;
                 rd.is_10b_compact = 1; rd.is_10b_endian = 1;
@@ -2431,7 +2426,7 @@ static int rk_copy_into_surface(MppFrame frame, RKSurface *s, VASurfaceID sid, M
                 if (ret == 0 && rga10 == 0) {
                     /* our own buffer (the gate above): uncached MPP DRM memory, read as it is (no sync ioctl,
                        which would wait on a fence of ours) */
-                    int m = rga_p010_rows_match(src, src_bs, src_vs, dst, dst_hs, dst_vs, copy_w, copy_h), zero = 0;
+                    int m = rga_p010_rows_match(src, src_hs, src_vs, dst, dst_hs, dst_vs, copy_w, copy_h), zero = 0;
                     if (m == 0) {
                         __atomic_store_n(&rga_p010_state, -1, __ATOMIC_RELAXED);
                         LOG("rga: the RGA wrote packed 10-bit, not P010 (librga or kernel without the 10-bit mode, "
@@ -2472,16 +2467,15 @@ static int rk_copy_into_surface(MppFrame frame, RKSurface *s, VASurfaceID sid, M
     if (!copied && src && dst && i10) {
         /* repack NV15 -> P010 (nv15_row_to_p010).  MPP's hor_stride is the byte stride of the packed plane, the
            one the decoder hardware was programmed with. */
-        int src_bs = src_hs;
         const uint8_t *sy = (const uint8_t *)src;
         uint8_t       *dy = (uint8_t       *)dst;
         for (int r = 0; r < copy_h; r++)
-            nv15_row_to_p010(sy + (size_t)r * src_bs,
+            nv15_row_to_p010(sy + (size_t)r * src_hs,
                              (uint16_t *)(dy + (size_t)r * dst_hs * 2), copy_w);
-        const uint8_t *su = sy + (size_t)src_bs * src_vs;
+        const uint8_t *su = sy + (size_t)src_hs * src_vs;
         uint8_t       *du = dy + (size_t)dst_hs * 2 * dst_vs;
         for (int r = 0; r < uv_h; r++)
-            nv15_row_to_p010(su + (size_t)r * src_bs,
+            nv15_row_to_p010(su + (size_t)r * src_hs,
                              (uint16_t *)(du + (size_t)r * dst_hs * 2), uv_w);
         copied = 3;   /* 3 = NV15->P010 CPU repack */
         /* Deep Ink debug valve: dump ONE repacked frame as raw P010 for
@@ -4958,7 +4952,6 @@ static VAStatus rk_GetImage(VADriverContextP ctx, VASurfaceID surface_id,
     int uv_rows = (rows + 1) / 2;                /* an odd picture has ceil(h / 2) chroma rows */
     int src_uv  = s->imported ? (int)((s->imp_size - (size_t)hs * vs * bpp) / ((size_t)hs * bpp)) : vs / 2;
     if (uv_rows > src_uv) uv_rows = src_uv;
-    if (uv_rows > (img_h + 1) / 2) uv_rows = (img_h + 1) / 2;
     if ((size_t)img_hs * (size_t)img_h + (size_t)img_hs * (size_t)uv_rows > ib->size) return VA_STATUS_ERROR_INVALID_IMAGE;
 
     const uint8_t *sp = (const uint8_t *)mpp_buffer_get_ptr(s->priv_buf);
