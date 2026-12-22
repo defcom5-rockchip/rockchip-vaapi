@@ -4836,6 +4836,9 @@ static VAStatus rk_CreateImage(VADriverContextP ctx,
     VABufferID buf_id;
     /* P010 images carry uint16 samples; size and pitches are in BYTES. */
     unsigned int bpp    = (format && format->fourcc == VA_FOURCC_P010) ? 2u : 1u;
+    /* a VAImage states its size as an unsigned int, and the copies do their arithmetic in int */
+    if (width < 0 || height < 0 || ((uint64_t)width + 15) * bpp * (((uint64_t)height * 3 + 1) / 2) > INT_MAX)
+        return VA_STATUS_ERROR_INVALID_PARAMETER;
     unsigned int stride = (unsigned int)((width + 15) & ~15) * bpp;
     unsigned int size   = stride * (unsigned int)height + stride * (((unsigned int)height + 1) / 2);   /* ceil(h / 2) chroma rows */
     VAStatus st = rk_CreateBuffer(ctx, 0, VAImageBufferType, size, 1,
