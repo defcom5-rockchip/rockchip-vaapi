@@ -3209,9 +3209,18 @@ static VAStatus do_generic_decode(RKContext *c, RKDriver *d)
             LOG("do_hevc: the client's scaling lists contain a zero entry: the picture goes out with the default lists");
         }
         n = hevc_write_pps(hdr, sizeof(hdr), hp, pps_id, iq_usable ? &c->last_iq_hevc : NULL);
-        if (n <= 0) LOG("do_hevc: PPS could not be written (%d): the picture goes out with the previous one", n);
-        bool differs = n > 0 && (n != c->hevc_pps_last_len || memcmp(hdr, c->hevc_pps_last, (size_t)n) != 0);
-        if (n > 0 && differs) {
+        if (n <= 0) {
+            /* Only a PPS outside the standard ends here (more tiles than the client's arrays hold).  The previous
+               PPS would decode a wrong picture without an error: refuse the picture, as for a slice that cannot be
+               rewritten below. */
+            LOG("do_hevc: PPS could not be written (%d): picture refused", n);
+            free(pkt_data);
+            RKSurface *tgt = surface_by_id(d, c->render_target);
+            if (tgt) { pthread_mutex_lock(&tgt->lock); tgt->decoded = true; pthread_cond_broadcast(&tgt->cond); pthread_mutex_unlock(&tgt->lock); }
+            return VA_STATUS_ERROR_DECODING_ERROR;
+        }
+        bool differs = n != c->hevc_pps_last_len || memcmp(hdr, c->hevc_pps_last, (size_t)n) != 0;
+        if (differs) {
             PKT_APPEND(hdr, (size_t)n);
             if (c->hevc_pps_last_len) LOG("do_hevc: PPS changed (id %d%s): re-sent", pps_id,
                                           hp->pic_fields.bits.scaling_list_enabled_flag && iq_usable ? ", scaling lists" : "");
