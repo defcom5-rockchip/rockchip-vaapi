@@ -497,6 +497,7 @@ typedef struct {
     VABufferType   type;
     unsigned int   size;
     unsigned int   num_elements;
+    unsigned int   max_elements; /* the count the data was allocated for (vaBufferSetNumElements may only lower it) */
     void          *data;
     bool           borrowed;   /* data points into an MPP buffer: do not free */
     unsigned short img_w, img_h; /* VAImage buffers: the size the image was created with (bounds for GetImage) */
@@ -2018,6 +2019,7 @@ static VAStatus rk_CreateBuffer(VADriverContextP ctx,
     b->type         = type;
     b->size         = size;
     b->num_elements = num_elements;
+    b->max_elements = num_elements;
     b->data         = mem;
     *out_id = BUFFER_ID_BASE + i;
     return VA_STATUS_SUCCESS;
@@ -2028,6 +2030,7 @@ static VAStatus rk_BufferSetNumElements(VADriverContextP ctx,
     RKDriver *d = drv_from_ctx(ctx);
     RKBuffer *b = buffer_by_id(d, id);
     if (!b) return VA_STATUS_ERROR_INVALID_BUFFER;
+    if (n > b->max_elements) return VA_STATUS_ERROR_MAX_NUM_EXCEEDED;   /* every reader trusts size * num_elements */
     b->num_elements = n;
     return VA_STATUS_SUCCESS;
 }
