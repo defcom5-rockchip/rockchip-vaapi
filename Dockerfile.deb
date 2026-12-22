@@ -1,0 +1,83 @@
+# syntax=docker/dockerfile:1
+# Builds rockchip-vaapi as one self-contained .deb: MPP and librga are linked into the driver, which exports only its
+# VA-API entry point. It needs no librockchip-mpp1 / librga2 package and can't clash with one (or with software that
+# brings its own MPP, eg. Kodi or FFmpeg builds).
+#
+#   docker buildx build -f Dockerfile.deb --build-arg BASE_IMAGE=debian:trixie --output type=local,dest=out .
+ARG BASE_IMAGE="debian:trixie"
+
+FROM ${BASE_IMAGE} AS base
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    build-essential ca-certificates cmake debhelper devscripts dpkg-dev git libva-dev meson ninja-build \
+    pkg-config po-debconf && rm -rf /var/lib/apt/lists/*
+
+#### MPP: the source package of the +pd36 release, patches included.
+FROM base AS mpp
+ARG MPP_URL="https://github.com/defcom5-rockchip/mpp/releases/download/pd36/mpp_pd36-source.tar"
+ARG MPP_SHA256="28d06cc911860177789ac6f2fc6477c0fd82af5a9374fa1492c9efe4056579b9"
+ADD --checksum=sha256:${MPP_SHA256} ${MPP_URL} /src/mpp-source.tar
+WORKDIR /src
+RUN tar -xf mpp-source.tar && dpkg-source --no-check -x mpp_*.dsc mpp
+RUN cmake -S mpp -B build -DCMAKE_INSTALL_PREFIX=/bundle -DCMAKE_INSTALL_LIBDIR=lib -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DBUILD_TEST=OFF && \
+    cmake --build build -j"$(nproc)" && cmake --install build
+RUN mkdir -p /bundle/doc && cp -v mpp/debian/copyright /bundle/doc/mpp.copyright && \
+    cp -v mpp/debian/changelog /bundle/doc/mpp.changelog
+
+#### librga: nyanmisaka's branch, which passes the RGA3 10-bit mode on to the kernel (Rockchip's own doesn't: KNOWN-ISSUES KI-28).
+FROM base AS rga
+ARG RGA_REPO="https://github.com/nyanmisaka/rk-mirrors.git"
+ARG RGA_COMMIT="1d330cc28551943bed3380261a5a9c6fbd58ff53" # branch jellyfin-rga
+WORKDIR /src
+# Only this commit: the repository mirrors several big projects.
+RUN git init -q rga && git -C rga fetch -q --depth=1 "${RGA_REPO}" "${RGA_COMMIT}" && \
+    git -C rga -c advice.detachedHead=false checkout -q FETCH_HEAD
+# Upstream's meson.build only knows a shared library.
+RUN sed -i 's/^librga = shared_library(/librga = static_library(/; /^ *version *:.*meson.project_version/d' rga/meson.build
+RUN meson setup build rga --prefix=/bundle --libdir=lib --buildtype=release -Db_staticpic=true -Dcpp_args=-fpermissive \
+    -Dlibdrm=false -Dlibrga_demo=false && ninja -C build install && test -f /bundle/lib/librga.a
+RUN mkdir -p /bundle/doc && cp -v rga/COPYING /bundle/doc/librga.COPYING
+
+#### The driver
+FROM base AS packager
+ARG PACKAGE_VERSION="0"
+COPY --from=mpp /bundle /bundle
+COPY --from=rga /bundle /bundle
+RUN rm -fv /bundle/lib/*.so*
+COPY . /src/rockchip-vaapi
+WORKDIR /src/rockchip-vaapi
+# The tests that need no hardware.
+RUN gcc -O2 -Wall -o /tmp/vpp-blit-test tests/vpp-blit-test.c && /tmp/vpp-blit-test && \
+    gcc -O2 -Wall -Isrc -o /tmp/import-desc-test tests/import-desc-test.c src/import.c && /tmp/import-desc-test
+# 7.0.0-1 -> 7.0.0-1+bundled20270101.0130~trixie: newer than the same release without the bundled libraries, older than the next.
+RUN . /etc/os-release && DEBFULLNAME="rockchip-vaapi CI" DEBEMAIL="ci@localhost" dch --force-distribution \
+    --newversion "$(dpkg-parsechangelog -S Version)+bundled${PACKAGE_VERSION}~${VERSION_CODENAME}" \
+    --distribution "${VERSION_CODENAME}" "Automated build with MPP and librga linked in."
+# -d: librockchip-mpp-dev and librga-dev are not installed, /bundle has them.
+RUN RKVA_BUNDLED=/bundle dpkg-buildpackage -us -uc -b -d
+# Check what the package promises: one exported symbol, and no MPP or librga from outside.
+RUN <<CHECK
+set -eu
+so=debian/rockchip-vaapi/usr/lib/$(gcc -dumpmachine)/dri/rockchip_drv_video.so
+nm -D --defined-only "${so}"
+test "$(nm -D --defined-only "${so}" | grep -c ' T ')" = 1
+nm -D --defined-only "${so}" | grep -q ' T __vaDriverInit_'
+readelf -d "${so}" | grep NEEDED
+if readelf -d "${so}" | grep -E 'NEEDED.*(mpp|rga)'; then echo "ERROR: MPP or librga not linked in"; exit 1; fi
+dpkg-deb --info ../rockchip-vaapi_*.deb
+if dpkg-deb -f ../rockchip-vaapi_*.deb Depends Recommends | grep -E 'mpp|rga'; then echo "ERROR: depends on MPP or librga"; exit 1; fi
+CHECK
+# Stable file name: https://github.com/<owner>/rockchip-vaapi/releases/latest/download/<name>
+RUN . /etc/os-release && mkdir /artifacts && \
+    cp -v ../rockchip-vaapi_*.deb "/artifacts/rockchip-vaapi_$(dpkg --print-architecture)_${VERSION_CODENAME}.deb"
+
+#### Installs on a clean system of the same release, and libva finds the entry point.
+FROM ${BASE_IMAGE} AS install-test
+COPY --from=packager /artifacts /artifacts
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends /artifacts/*.deb && \
+    ldd -r /usr/lib/*/dri/rockchip_drv_video.so | tee /tmp/ldd && ! grep -E 'not found|undefined' /tmp/ldd && touch /ok
+
+FROM scratch
+COPY --from=install-test /ok /.install-test-ok
+COPY --from=packager /artifacts/ /

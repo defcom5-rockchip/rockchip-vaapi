@@ -1,0 +1,85 @@
+name: debs
+
+on:
+  workflow_dispatch: # on demand: MPP and librga are pinned and linked in, distro updates don't change the .debs
+  pull_request: # build only, no release
+
+permissions:
+  contents: read
+
+jobs:
+
+  prepare:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Prepare release ID
+        id: prep
+        run: echo "created=$(date -u +'%Y%m%d.%H%M')" >> "${GITHUB_OUTPUT}"
+    outputs:
+      created: ${{ steps.prep.outputs.created }}
+
+  build:
+    needs: [ prepare ]
+    runs-on: ubuntu-24.04-arm
+    strategy:
+      fail-fast: false # let the other distros finish if one fails
+      matrix:
+        distro:
+          - { id: 'trixie', image: 'debian:trixie' }
+          - { id: 'forky', image: 'debian:forky' }
+          - { id: 'resolute', image: 'ubuntu:resolute' }
+    steps:
+
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Build ${{ matrix.distro.id }}
+        uses: docker/build-push-action@v7
+        timeout-minutes: 30
+        with:
+          context: .
+          file: ./Dockerfile.deb
+          platforms: linux/arm64
+          pull: true
+          push: false
+          build-args: |
+            BASE_IMAGE=${{ matrix.distro.image }}
+            PACKAGE_VERSION=${{ needs.prepare.outputs.created }}
+          outputs: |
+            type=local,dest=out
+
+      - name: Upload deb as artifact ${{ matrix.distro.id }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: deb-${{ matrix.distro.id }}
+          path: out/*.deb
+          if-no-files-found: error
+
+  release:
+    needs: [ prepare, build ] # all distros must have built: "latest" always has every .deb
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # create the release
+    steps:
+
+      - uses: actions/download-artifact@v8
+        with:
+          path: out
+          pattern: deb-*
+          merge-multiple: true
+
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: debs-${{ needs.prepare.outputs.created }}
+        run: |
+          cd out
+          sha256sum -- *.deb | tee SHA256SUMS
+          gh release create "${TAG}" --target "${GITHUB_SHA}" --latest --title "${TAG}" \
+            --notes "Self-contained rockchip-vaapi .debs (MPP and librga linked in), built from ${GITHUB_SHA}." \
+            -- *.deb SHA256SUMS
