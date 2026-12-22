@@ -358,6 +358,9 @@ int hevc_rewrite_slice_rps(const uint8_t *nal, size_t len, const VAPictureParame
     if (nal_type > 21) return 0;                               /* not a slice */
     if (nal_type == 19 || nal_type == 20) return 0;            /* IDR: no RPS in the header */
     if (data_byte_offset < 3 || data_byte_offset > len) return -1;
+    /* shift widths taken from the client: CTB size up to 64 (the spec's maximum), POC LSBs up to 16 bits */
+    if (pp->log2_min_luma_coding_block_size_minus3 + 3 + pp->log2_diff_max_min_luma_coding_block_size > 6 ||
+        pp->log2_max_pic_order_cnt_lsb_minus4 > 12) return -1;
 
     /* Unescape the header: data_byte_offset unescaped bytes (the client counts them that way), which also gives the
        escaped index of the first data byte.  The data itself is copied as the client gave it. */
