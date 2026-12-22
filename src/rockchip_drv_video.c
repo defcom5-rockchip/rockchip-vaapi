@@ -2007,15 +2007,18 @@ static VAStatus rk_CreateBuffer(VADriverContextP ctx,
     pthread_mutex_unlock(&d->buf_lock);
     if (!b) return VA_STATUS_ERROR_ALLOCATION_FAILED;
 
-    void *mem = malloc((size_t)size * num_elements);
+    /* Room for one element even when the client states none: the readers check a buffer's size against their
+       structure, not its element count. */
+    size_t bytes = (size_t)size * (num_elements ? num_elements : 1);
+    void *mem = malloc(bytes);
     if (!mem) {
         pthread_mutex_lock(&d->buf_lock);
         memset(b, 0, sizeof(*b));
         pthread_mutex_unlock(&d->buf_lock);
         return VA_STATUS_ERROR_ALLOCATION_FAILED;
     }
-    if (data) memcpy(mem, data, (size_t)size * num_elements);
-    else      memset(mem, 0,    (size_t)size * num_elements);
+    if (data && num_elements) memcpy(mem, data, bytes);
+    else                      memset(mem, 0, bytes);
     b->type         = type;
     b->size         = size;
     b->num_elements = num_elements;
