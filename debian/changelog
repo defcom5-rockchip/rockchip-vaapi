@@ -1,3 +1,67 @@
+rockchip-vaapi (7.0.0-1) resolute; urgency=medium
+
+  * Release 7.0.0 Number Nine "Ticket to Ride": a review of the driver's
+    buffer lifetimes, its picture copies and its header code, and the
+    fixes that came out of it. No new feature.
+  * VP9 Profile 2 no longer crashes the player at widths where MPP's
+    stride is a byte short of the packed row (KI-29). The 10-bit copies
+    replaced that stride with a wider guess and read MPP's buffer at a
+    pitch the hardware never used: a wrong picture at those widths (AV1
+    10-bit at 26, 90, 154 ... 1498, 2253, 2663, 3482; VP9 Profile 2 at
+    205, 615, 1434 and others), and at some a read past the end of the
+    buffer. MPP's stride is now used as stated, and a picture whose rows
+    would end outside MPP's buffer is refused. Some columns of each row
+    stay wrong at these widths until MPP states a stride that holds the
+    row the hardware writes (2 at 858x480 AV1 10-bit, 39 at 1434x806 VP9).
+  * Odd-sized pictures keep their last chroma row and their last Cr
+    sample (KI-29): the CPU copies, vaGetImage, vaCreateImage and
+    vaDeriveImage took the chroma plane as floor(h/2) rows. AV1 at odd
+    sizes still has its last row and column wrong: the decoder's own
+    output has them empty. The opt-in RGA copy (RKVA_RGA_COPY=1) takes
+    even sizes only.
+  * AV1 streams with order hints off decode (KI-30): one stray bit went
+    into every frame header the driver writes for MPP.
+  * vaSyncSurface's polling mode works again (KI-31; RKVA_SYNC_POLL=1, or
+    when the output thread cannot be started): it compared a deadline
+    taken from one clock with another clock and gave up on its first
+    pass, in every release since 3.5.0. Its loop now drains only its own
+    decoder.
+  * A surface whose decoder was destroyed lets go of it: a later sync or
+    export of such a surface returns the decoding error at once instead
+    of waiting 3 s on the next decoder (measured against a stand-in for
+    MPP).
+  * What a client hands over is checked before it is used: more than 64
+    AV1 slice-data buffers, more buffers than a picture's list holds, an
+    element count above the allocation, H.264 and HEVC parameter buffers
+    shorter than their structure, HEVC tile counts above the arrays, AV1
+    header fields and HEVC shift widths outside the standards, surface
+    and image sizes that do not fit. Such a picture or call is refused. A
+    HEVC picture whose PPS cannot be written is refused as well; it used
+    to go out with the previous PPS.
+  * vaCreateSurfaces leaves no surface without a buffer behind when it
+    fails part-way, an export looks its surface up again after waiting
+    for the picture, and the log file is opened once.
+  * New: tests/fuzz, fuzz targets for the AV1, HEVC and H.264 header
+    code (libFuzzer with AddressSanitizer and UBSan; no board needed).
+  * Measured on an Orange Pi 5 Plus (a Plaid Pi Plus 8.5 test image,
+    kernel 6.1.191-vendor-rk35xx, MPP +pd36, FFmpeg 8.0.1) against 6.0.0
+    and against FFmpeg's software decoders; the pictures were compared
+    frame by frame, not watched. Even sizes: 4K AV1 8-bit and 10-bit, 4K
+    VP9 10-bit and 1080p HEVC 10-bit are identical to 6.0.0 in every
+    frame compared (120 or 121 a clip). VP9 at 1919x1079, 8-bit and 10-bit: no sample differs
+    from the software decoder (6.0.0: the last Cb row and the last Cr
+    row and column). VP9 Profile 2 at 1434x806: 6.0.0 crashed in 4 of
+    10 runs, 7.0.0 in none of 10. AV1 with order hints off: 2 of 60
+    frames came out of 6.0.0, none right; 60 of 60 are right now.
+    Polling mode: 150 of 150 frames right in H.264, HEVC, VP9 and AV1
+    (6.0.0: no AV1 frame, 148 or 149 in the others, a timeout logged in
+    each), and four decoders at once right in 3 of 3 runs (6.0.0: 0).
+    Fluster through FFmpeg, the same result per vector as 6.0.0: AV1
+    215 of 242, 11 of 13 and 23 of 23, HEVC version 1 141 of 147. The
+    repository's own tests give the results they give with 6.0.0.
+
+ -- defcom5-rockchip <286489597+defcom5-rockchip@users.noreply.github.com>  Tue, 22 Dec 2026 06:42:13 +0000
+
 rockchip-vaapi (6.0.0-1) resolute; urgency=medium
 
   * Release 6.0.0 Number Nine "Imagine 128" (5.0.0's name, kept): the
