@@ -4229,12 +4229,14 @@ static VAStatus rk_sync_wait_decoded(VADriverContextP ctx, VASurfaceID id) {
         if (c) {
             MppFrame frame = NULL;
             pthread_mutex_lock(&c->out_lock);
-            if (!c->used || !c->mpi) {               /* destroyed meanwhile: nothing left to drain */
+            /* destroyed meanwhile: nothing left to drain, and a decoder created in the slot since is not ours */
+            if (!c->used || !c->mpi || life == 0 || __atomic_load_n(&c->life, __ATOMIC_ACQUIRE) != life) {
                 pthread_mutex_unlock(&c->out_lock);
                 LOG("SyncSurface: surface=0x%x context 0x%x destroyed while waiting", id, cid);
                 break;
             }
-            bool got = (c->mpi->decode_get_frame(c->mpp, &frame) == MPP_OK && frame);
+            /* an output thread started since drains MPP itself */
+            bool got = (!c->out_started && c->mpi->decode_get_frame(c->mpp, &frame) == MPP_OK && frame);
             if (got) assign_mpp_frame(frame, c, d);
             pthread_mutex_unlock(&c->out_lock);
             if (got) { n_frames++; continue; } /* recheck immediately without sleeping */
