@@ -66,7 +66,7 @@ sudo apt install ./rockchip-vaapi_7.0.0-1_arm64.deb
 **Upgrading from 3.x, 4.0.0, 4.5.0, 5.0.0, 5.5.0 or 6.0.0:** the same command. If an image holds the package (`apt-mark showhold` lists it), add
 `--allow-change-held-packages`. Your environment answer (below) carries over; `sudo dpkg-reconfigure rockchip-vaapi`
 changes it. From 4.5.0 or older, also load `vgem` (above): the write fence needs it since 5.0.0. Browsers and players
-that are running keep the old driver until they are restarted. From 5.5.0 nothing else changes in the installation;
+that are running keep the old driver until they are restarted. From 5.5.0 or 6.0.0 nothing else changes in the installation;
 from 5.0.0 the same files and environment, your `vgem` setup stays, and `RKVA_VPP` (5.5.0) is the one new setting (README).
 
 **Chrome and Chromium 160 and newer** decode in hardware only with 5.5.0 or later (KNOWN-ISSUES KI-25): install it
@@ -175,7 +175,7 @@ tar --exclude='rockchip-vaapi/debian' \
     --exclude='rockchip-vaapi/src/*.o' \
     -czf rockchip-vaapi_7.0.0.orig.tar.gz rockchip-vaapi/
 
-# Build binary package
+# Build binary package (add -d on a release without librga-dev, see Option B)
 cd rockchip-vaapi
 dpkg-buildpackage -us -uc -b
 

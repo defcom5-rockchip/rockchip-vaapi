@@ -3,62 +3,89 @@ rockchip-vaapi (7.0.0-1) resolute; urgency=medium
   * Release 7.0.0 Number Nine "Ticket to Ride": a review of the driver's
     buffer lifetimes, its picture copies and its header code, and the
     fixes that came out of it. No new feature.
-  * VP9 Profile 2 no longer crashes the player at widths where MPP's
-    stride is a byte short of the packed row (KI-29). The 10-bit copies
-    replaced that stride with a wider guess and read MPP's buffer at a
-    pitch the hardware never used: a wrong picture at those widths (AV1
-    10-bit at 26, 90, 154 ... 1498, 2253, 2663, 3482; VP9 Profile 2 at
-    205, 615, 1434 and others), and at some a read past the end of the
-    buffer. MPP's stride is now used as stated, and a picture whose rows
-    would end outside MPP's buffer is refused. Some columns of each row
-    stay wrong at these widths until MPP states a stride that holds the
-    row the hardware writes (2 at 858x480 AV1 10-bit, 39 at 1434x806 VP9).
-  * Odd-sized pictures keep their last chroma row and their last Cr
-    sample (KI-29): the CPU copies, vaGetImage, vaCreateImage and
-    vaDeriveImage took the chroma plane as floor(h/2) rows. AV1 at odd
-    sizes still has its last row and column wrong: the decoder's own
-    output has them empty. The opt-in RGA copy (RKVA_RGA_COPY=1) takes
-    even sizes only.
+  * A VP9 Profile 2 clip at 1434x806 no longer ends FFmpeg with a
+    segmentation fault (KI-29). MPP states a 10-bit stride one byte
+    short of the packed row at some widths. The 10-bit copies replaced
+    it with a wider guess and read MPP's buffer at a pitch the hardware
+    never used: a wrong picture, and at some widths a read past the end
+    of the buffer. MPP's stride is now used as stated, and a picture
+    whose rows would end outside MPP's buffer is refused. At 858x480 in
+    10-bit AV1 the whole picture was wrong with 6.0.0; 2 columns still
+    are, and 39 at 1434x806 in VP9, until MPP states a stride that
+    holds the row the hardware writes.
+  * Odd-sized pictures keep their last chroma row and the last Cr
+    sample of each row (KI-29): the CPU copies, vaGetImage,
+    vaCreateImage and vaDeriveImage took the chroma plane as floor(h/2)
+    rows. Measured with VP9. AV1 at odd sizes has its last row and
+    column wrong as before; the same copy is right for VP9, which
+    points at the decoder's output (MPP's buffer was not dumped). The
+    opt-in RGA copy (RKVA_RGA_COPY=1) takes even sizes only.
   * AV1 streams with order hints off decode (KI-30): one stray bit went
     into every frame header the driver writes for MPP.
   * vaSyncSurface's polling mode works again (KI-31; RKVA_SYNC_POLL=1, or
     when the output thread cannot be started): it compared a deadline
     taken from one clock with another clock and gave up on its first
-    pass, in every release since 3.5.0. Its loop now drains only its own
-    decoder.
+    pass. The line is in every release since 3.5.0; measured with
+    6.0.0. Its loop now drains only its own decoder.
   * A surface whose decoder was destroyed lets go of it: a later sync or
     export of such a surface returns the decoding error at once instead
-    of waiting 3 s on the next decoder (measured against a stand-in for
-    MPP).
-  * What a client hands over is checked before it is used: more than 64
-    AV1 slice-data buffers, more buffers than a picture's list holds, an
-    element count above the allocation, H.264 and HEVC parameter buffers
-    shorter than their structure, HEVC tile counts above the arrays, AV1
-    header fields and HEVC shift widths outside the standards, surface
-    and image sizes that do not fit. Such a picture or call is refused. A
-    HEVC picture whose PPS cannot be written is refused as well; it used
-    to go out with the previous PPS.
+    of waiting 3 s on the next decoder.
+  * What a client hands over is no longer trusted. An AV1 picture with
+    more than 64 slice-data buffers wrote past an array on the stack;
+    the array now holds every buffer a picture can carry. H.264 and
+    HEVC parameter buffers shorter than their structure are ignored
+    instead of read past their end, a buffer created with no elements
+    holds one zeroed element, and the size of a derived image is
+    computed without overflow. Refused: more buffers than a picture's
+    list holds, an element count above the allocation, HEVC tile counts
+    above the arrays, AV1 header fields and HEVC shift widths outside
+    the standards, surface and image sizes that do not fit. An HEVC
+    picture whose PPS cannot be written is refused as well; it used to
+    go out with the previous PPS.
+  * A picture refused after its headers were written no longer leaves
+    them counted as sent: the next HEVC picture carries VPS, SPS and
+    PPS again, the next AV1 picture its sequence header.
   * vaCreateSurfaces leaves no surface without a buffer behind when it
     fails part-way, an export looks its surface up again after waiting
     for the picture, and the log file is opened once.
   * New: tests/fuzz, fuzz targets for the AV1, HEVC and H.264 header
     code (libFuzzer with AddressSanitizer and UBSan; no board needed).
+  * The lifetime fixes and the checks on what a client hands over were
+    exercised on a PC, not on the board: the fuzz targets, and the
+    driver built against a stub in MPP's place under AddressSanitizer.
   * Measured on an Orange Pi 5 Plus (a Plaid Pi Plus 8.5 test image,
-    kernel 6.1.191-vendor-rk35xx, MPP +pd36, FFmpeg 8.0.1) against 6.0.0
-    and against FFmpeg's software decoders; the pictures were compared
-    frame by frame, not watched. Even sizes: 4K AV1 8-bit and 10-bit, 4K
-    VP9 10-bit and 1080p HEVC 10-bit are identical to 6.0.0 in every
-    frame compared (120 or 121 a clip). VP9 at 1919x1079, 8-bit and 10-bit: no sample differs
-    from the software decoder (6.0.0: the last Cb row and the last Cr
-    row and column). VP9 Profile 2 at 1434x806: 6.0.0 crashed in 4 of
-    10 runs, 7.0.0 in none of 10. AV1 with order hints off: 2 of 60
-    frames came out of 6.0.0, none right; 60 of 60 are right now.
+    kernel 6.1.191-vendor-rk35xx, MPP +pd36, FFmpeg 8.0.1) with the
+    package's driver file, against 6.0.0 and against FFmpeg's software
+    decoders; the pictures were compared, not watched. Even sizes: 4K
+    AV1 8-bit and 10-bit, 4K VP9 10-bit and 1080p HEVC 10-bit are
+    identical to 6.0.0 in the 120 or 121 frames compared a clip. VP9 at
+    1919x1079, 8-bit and 10-bit: no sample differs from the software
+    decoder in the three frames compared sample by sample (6.0.0: the
+    last Cb row and the last Cr row and column), and three more vectors
+    of the VP9 conformance suite pass, all of odd size (192 of 305;
+    6.0.0: 189). VP9 Profile 2 at 1434x806: FFmpeg crashed in 13 of 30
+    runs with 6.0.0 and in none of 10 now. AV1 with order hints off: 2
+    of 60 frames came out of 6.0.0, none right; 60 of 60 are right now.
     Polling mode: 150 of 150 frames right in H.264, HEVC, VP9 and AV1
     (6.0.0: no AV1 frame, 148 or 149 in the others, a timeout logged in
     each), and four decoders at once right in 3 of 3 runs (6.0.0: 0).
-    Fluster through FFmpeg, the same result per vector as 6.0.0: AV1
-    215 of 242, 11 of 13 and 23 of 23, HEVC version 1 141 of 147. The
-    repository's own tests give the results they give with 6.0.0.
+    Fluster through FFmpeg, the same result per vector as 6.0.0 and
+    the same decoder interrupt counts: AV1 215 of 242, 11 of 13 and 23
+    of 23, HEVC version 1 141 of 147, H.264 111 of 135. The
+    repository's own tests give the same lines as with 6.0.0, the two
+    known failing ones included (KI-27, and the descriptor count of the
+    RKVA_VPP=1 run).
+  * Found while testing, open, the same with 6.0.0 (KI-33): VP8 through
+    FFmpeg or mpv gives no frame. FFmpeg hands over a VP8 frame without
+    its frame tag and the driver does not write it back. The
+    repository's tests, which send the whole frame, decode VP8.
+  * Not tested: the Orange Pi 5B and Arm's Mali driver; Chrome, Chromium
+    and GStreamer; VP8 at odd sizes; odd sizes in a player; installing
+    the package (its driver file was loaded from a folder); any MPP but
+    +pd36.
+  * Vendor string: Rockchip MPP VA-API Driver 7.0.0 Number Nine "Ticket
+    to Ride" (defcom5). Named after the Ticket to Ride (T2R) chip of
+    Number Nine's Revolution 3D card of 1997.
 
  -- defcom5-rockchip <286489597+defcom5-rockchip@users.noreply.github.com>  Tue, 22 Dec 2026 06:42:13 +0000
 

@@ -54,6 +54,10 @@ Key features:
   mpv's `--vo=dmabuf-wayland`, which keeps its export handles, shows its pictures in order again (v5.5.0, KI-26)
 - 10-bit pictures stay right with a librga or kernel that lacks the RGA3 10-bit mode (Rockchip's prebuilt librga
   1.10.3, for one): the RGA's output is checked against the CPU repack before it is trusted (v6.0.0, KI-28)
+- Odd-sized VP9 pictures keep their last chroma row and the last Cr sample of each row (AV1 at odd sizes stays wrong
+  below the driver's copy), a VP9 Profile 2 clip at 1434x806 no longer ends FFmpeg with a segmentation fault, AV1 with
+  order hints off decodes and the polling `vaSyncSurface` works again: the fixes from a review of the buffer lifetimes,
+  the picture copies and the header code (v7.0.0 "Ticket to Ride", KI-29 to KI-31)
 - Compatible with Firefox 128+ (VA-API PDM path, RDD process)
 - Implements the full VA-API 1.20 vtable (`__vaDriverInit_1_20`)
 
@@ -61,14 +65,14 @@ Key features:
 
 | SoC | Board (tested) |
 |-----|---------------|
-| RK3588 | Orange Pi 5 Plus (6.0.0: tested on a Plaid Pi Plus 8.5 test image, 8.5 with one more Ethernet fix; 5.5.0 on a Plaid Pi Plus 8.0 test image, 5.0.0 on Plaid Pi Plus 7.5, 4.5.0 on 7.0, Mesa Panthor; earlier releases: a forum tester, Armbian vendor kernel); Rock 5B (should work) |
-| RK3588S | Orange Pi 5B (tested up to 4.0.0, every number in this README outside the 4.5.0, 5.0.0, 5.5.0 and 6.0.0 checks; 4.5.0, 5.0.0, 5.5.0 and 6.0.0 have not run on the 5B or with Arm's Mali driver); Orange Pi 5, Rock 5A / 5C (should work) |
+| RK3588 | Orange Pi 5 Plus (6.0.0 and 7.0.0: tested on a Plaid Pi Plus 8.5 test image, 8.5 with one more Ethernet fix; 5.5.0 on a Plaid Pi Plus 8.0 test image, 5.0.0 on Plaid Pi Plus 7.5, 4.5.0 on 7.0, Mesa Panthor; earlier releases: a forum tester, Armbian vendor kernel); Rock 5B (should work) |
+| RK3588S | Orange Pi 5B (tested up to 4.0.0, every number in this README outside the 4.5.0, 5.0.0, 5.5.0, 6.0.0 and 7.0.0 checks; 4.5.0, 5.0.0, 5.5.0, 6.0.0 and 7.0.0 have not run on the 5B or with Arm's Mali driver); Orange Pi 5, Rock 5A / 5C (should work) |
 | RK3576 | Untested (its decoder has AV1, but this driver's AV1 path has only run on RK3588) |
 | RK356x | Untested; no AV1 decoder |
 
 Kernel: a Rockchip vendor (BSP) kernel with MPP — `/dev/mpp_service` must exist. Tested on Armbian's vendor branch
-(6.1.189-vendor-rk35xx; 4.5.0, 5.0.0, 5.5.0 and 6.0.0 on 6.1.191-vendor-rk35xx, 5.0.0 with a `vgem` module built from that
-kernel's source, 5.5.0 with a Plaid Pi Plus 8.0 test image's kernel (8.0's with one Ethernet fix, which has `vgem` and loads it at boot), 6.0.0 with a Plaid Pi Plus 8.5 test image's (8.5's with one more Ethernet fix)); earlier releases
+(6.1.189-vendor-rk35xx; 4.5.0, 5.0.0, 5.5.0, 6.0.0 and 7.0.0 on 6.1.191-vendor-rk35xx, 5.0.0 with a `vgem` module built from that
+kernel's source, 5.5.0 with a Plaid Pi Plus 8.0 test image's kernel (8.0's with one Ethernet fix, which has `vgem` and loads it at boot), 6.0.0 and 7.0.0 with a Plaid Pi Plus 8.5 test image's (8.5's with one more Ethernet fix)); earlier releases
 also on ubuntu-rockchip 6.1.0-1027. Mainline kernels (Armbian current/edge)
 decode through V4L2 and have no MPP; this driver does not apply there.
 
@@ -82,7 +86,7 @@ server-side transcode) instead of rendering a broken picture.
 | Codec | Profile | Status |
 |-------|---------|--------|
 | H.264 | Constrained Baseline, Main, High | ✅ hardware decode (B-frame routing fixed in v2.1.2, KI-1). v4.0.0: custom scaling matrices, interlaced streams, per-picture PPS changes and CAVLC multi-slice pictures fixed — JVT-AVC_V1 111/135 and JVT-FR-EXT 48/48 bit-exact (74 and 6 in 3.5.0; FR-EXT's other 21 vectors are 4:2:2, which ffmpeg decodes in software, KI-17); KI-17, KI-20, KI-21 (the last two mostly: POC type 1 and FMO/ASO/SP stay open) |
-| VP8   | Version 0–3 | ✅ advertised |
+| VP8   | Version 0–3 | ✅ advertised; decodes when the client sends the whole frame (as Chromium does; shown with the repository's tests), not through FFmpeg or mpv (KI-33) |
 | VP9   | Profile 0 (8-bit) | ✅ hardware decode, including non-16-aligned widths |
 | H.264 | High10 | ✅ advertised since v2.1.3; v4.0.0: the two conformance vectors (FREH10-1/2) decode bit-exact through ffmpeg — scaling matrices, and the initial QP that ffmpeg hands over with the bit-depth offset added (KI-17; the Chromium/GStreamer recognition is by command line and symbols, not yet seen on a live stream). Firefox 157 and 159 decode High 10 on the hardware through this path (157 measured 2026-10-25; 159 checked by eye 2026-10-26); Chromium offers High 10 H.264 to software only |
 | HEVC  | Main (8-bit) | ✅ hardware decode, advertised (v2.1.0+). v4.0.0: slices that use SPS-level reference-picture sets are rewritten with inline sets, and the PPS is rebuilt per picture with the stream's scaling lists (KI-5, KI-22) — JCT-VC-HEVC_V1 141/147 bit-exact on 2026-10-25 (17 in 3.5.0); the remaining 6 are listed in KI-5 |
@@ -132,7 +136,7 @@ Film grain is applied by the hardware when MPP has the one-line fix from rockchi
 the grain off for a decode (the player can then apply its own).
 `RKVA_AV1_WRITER_DEBUG=1` prints the bit writer's warnings (`2` adds its debug trace), `RKVA_DUMP_AV1=file` saves the stream sent to MPP.
 AV1 needs MPP's `av1d` and the RK3588's AV1 decoder (RK356x has none); film grain depends on MPP (#974).
-Releases are named after Number Nine's graphics cards, first its Pepper boards, co-processor graphics cards of the late
+Releases are named after Number Nine's graphics hardware, first its Pepper boards, co-processor graphics cards of the late
 1980s — this driver's whole job is handing video work to a co-processor. 3.0.0 was "Plaid Number Nine"; 3.5.0 was
 "Pepper SGT", after the board of that name (1987: a TMS34010 beside an Intel 82786, 1–4 MB, ISA); 4.0.0 and 4.5.0 were
 "Pepper Pro", after the series that followed it (Pepper Pro 1024, 1280 and 1600, 1988–1990, TMS34010; the 1024 shipped
@@ -225,7 +229,7 @@ internals, MPP integration details, and how to add support for new codecs.
 
 This fork's driver — the HEVC bitstream assembler, the AV1 path, the per-picture H.264/HEVC
 parameter sets and slice rewrites, the 10-bit export lanes, the profile advertisement and the
-test tooling, the write fence, the video processing entrypoint, the earned zero-copy rule and the RGA 10-bit check, through release 6.0.0 — was designed and implemented with **Claude**, Anthropic's
+test tooling, the write fence, the video processing entrypoint, the earned zero-copy rule, the RGA 10-bit check and the review fixes, through release 7.0.0 — was designed and implemented with **Claude**, Anthropic's
 AI model: **Claude Opus 5.5**, **Claude Fable 5.2** and **Claude Fable 5.1** in the current work, Opus 5
 and Fable 5 earlier, each credited per commit in the `Co-Authored-By` trailers. **defcom5-rockchip** set the
 design constraints and decided what shipped; up to 5.0.0 they also reviewed the changes and ran the tests and
@@ -233,12 +237,17 @@ measurements on real hardware (for 4.5.0 and 5.0.0, scripted runs that Claude dr
 Orange Pi 5 Plus). For 5.5.0 Claude ran the board tests over SSH on that board and Claude review agents checked the
 code, the claims, the package, the public text and the build's provenance, with a second round on the fixes; for 6.0.0
 Claude ran the board tests, defcom5-rockchip watched the result on the board's screen, and four review agents checked the
-code, the claims, the package and the public text, with two more on the reworked check. The tests:
+code, the claims, the package and the public text, with two more on the reworked check; for 7.0.0 two review agents
+read the buffer-lifetime and picture-copy code, Claude wrote the fixes and two more agents tried to break them, the
+header range checks and their fuzz targets were written by Claude in separate work, Claude ran the board tests, four review
+agents checked the code, the claims, the package and the public text, and two more checked the fixes that followed
+(one of them found a fault in one of those fixes, which was fixed before the release). Nobody watched 7.0.0's pictures before the
+release: they were compared with the software decoders and with 6.0.0 frame by frame. The tests:
 the Fluster conformance suites and the release measurements on the Orange Pi 5B (RK3588S, Arm's
 Mali driver, libmali g24p0); the players (Firefox, Chromium, Chrome, mpv) on the 5B and, since
 the Plaid Pi 6.5 image, on the Orange Pi 5 Plus (RK3588) with Mesa Panthor. Each release's
 `evidence/` folder holds the runs, and separate review agents (also Claude) go over the code, the claims, the
-integration and the docs before a release (five for 5.5.0, plus a second round; four for 6.0.0, plus two on the rework).
+integration and the docs before a release (five for 5.5.0, plus a second round; four for 6.0.0, plus two on the rework; four for 7.0.0, plus two on the rework).
 
 The base driver this fork started from (woodyst/rockchip-vaapi, April 2026: the VA-API vtable,
 the MPP plumbing, the H.264 parameter-set reconstruction and the H.264 bit writer) was written by
@@ -284,12 +293,18 @@ This fork (`defcom5-rockchip/rockchip-vaapi`) builds on the base driver above, a
   repack before it is trusted, so a librga or kernel without the RGA3 10-bit mode gets the CPU repack instead of a green picture (KI-28,
   issue #4); written by Claude (Opus 5.5) under the same division of work. Board runs on the Orange Pi 5 Plus in
   `evidence/2026-12-21-rga-p010-check/`.
+- **Review fixes (v7.0.0 "Ticket to Ride")** — odd-sized pictures and MPP's short 10-bit strides in the copy lanes
+  (KI-29), AV1 with order hints off (KI-30), the polling `vaSyncSurface` (KI-31), surfaces of a destroyed decoder, and
+  checks on what a client hands over; with them `tests/fuzz/`, fuzz targets for the AV1, HEVC and H.264 header code;
+  written by Claude (Fable 5.2); the review that found them and the board runs were Claude's too, and
+  defcom5-rockchip decided what shipped. Board runs on the Orange Pi 5 Plus in `evidence/2026-12-22-ticket-to-ride/`.
 
-These fork additions were developed with the assistance of **Claude (Opus 5.5, Fable 5.2, Fable 5.1, Fable 5 and Opus 5)** and were
-reviewed, tested, and validated on real hardware — **Orange Pi 5B (RK3588S)**, Arm's Mali driver (libmali g24p0) and, earlier, panfork
-Mesa 23, Firefox 154 VA-API; for 4.5.0, 5.0.0, 5.5.0 and 6.0.0 the **Orange Pi 5 Plus (RK3588)** with Mesa Panthor — by **defcom5-rockchip** (for 4.5.0, 5.0.0, 5.5.0 and 6.0.0,
-scripted runs that Claude drove over SSH on the maintainer's board; 5.5.0's and 6.0.0's changes were checked by Claude review
-agents and defcom5-rockchip decided what shipped). (The base-driver validation credit
+These fork additions were developed with the assistance of **Claude (Opus 5.5, Fable 5.2, Fable 5.1, Fable 5 and Opus 5)**.
+Up to 5.0.0 they were reviewed, tested, and validated on real hardware by **defcom5-rockchip**: the **Orange Pi 5B
+(RK3588S)** with Arm's Mali driver (libmali g24p0) and, earlier, panfork Mesa 23, Firefox 154 VA-API; for 4.5.0 and
+5.0.0 the **Orange Pi 5 Plus (RK3588)** with Mesa Panthor, in scripted runs that Claude drove over SSH on the
+maintainer's board. For 5.5.0, 6.0.0 and 7.0.0 Claude drove the scripted runs on that board, Claude review agents
+checked the changes, and defcom5-rockchip decided what shipped. (The base-driver validation credit
 above belongs to Eduardo García-Mádico Portabella; it does not cover these fork additions.)
 
 ## License and attribution
@@ -385,7 +400,7 @@ unless a value is listed.
 | `RKVA_HIDE_10BIT` | off | hide the 10-bit profiles | a client that cannot present P010 |
 | `RKVA_HIDE_AV1` | off | hide AV1 | an AV1 problem you want to route around |
 | `RKVA_ZERO_COPY=0` | on for a client seen to export and sync every picture | 8-bit frames are always copied into the surface instead of exporting MPP's buffer; any other value is the default, there is no value that forces zero-copy | a client that shows a stale 8-bit picture, or pictures out of order (KI-26) |
-| `RKVA_SYNC_POLL=1` | off | the 1 ms polling vaSyncSurface of 3.0.0 instead of the output thread; also turns the write fence off | to compare with 3.0.0 |
+| `RKVA_SYNC_POLL=1` | off | the 1 ms polling vaSyncSurface of 3.0.0 instead of the output thread; also turns the write fence off (the polling returned decoding errors from 3.5.0 to 6.0.0, KI-31) | to compare with 3.0.0 |
 | `RKVA_PACE=n` (0–7) | 2 | AV1 pacing depth for clients that never wait on a picture; `0` = off | Chromium old-picture/green flashes |
 | `RKVA_PACE_START=n` (0–64, or `all`) | 25 | shown pictures a new decoder decodes before vaEndPicture returns; `all` = every picture | start/switch flicker vs dropped frames |
 | `RKVA_PACE_START_MS=n` (≤ 10000) | 0 | the start window also lasts at least this long | slow starts |

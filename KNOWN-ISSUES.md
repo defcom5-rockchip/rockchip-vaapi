@@ -4,7 +4,7 @@ Hardware-verified on Orange Pi 5B (RK3588S) unless noted. Reports from other
 RK3588/RK3588S boards are welcome — decode silicon is identical across the two,
 so behaviour should match.
 
-Current as of **v6.0.0** (2026-12-21).
+Current as of **v7.0.0** (2026-12-22).
 
 ---
 
@@ -1125,6 +1125,134 @@ RGA3 driver calls them a 10-bit alignment error and logs a line for every pictur
 1998x1080 and 2558x1440 in AV1 and at 854x480 in VP9 Profile 2, whose output was still right). AV1 at 854x480 and
 1366x768 never reached the RGA (MPP's AV1 stride for them is not 64-aligned), and MPP hands 854x480 HEVC over 864 wide.
 Runs: `evidence/2026-12-21-rga-p010-check/`.
+
+---
+
+## KI-29: Odd-sized pictures lose their last chroma row; VP9 Profile 2 can crash the client at some widths — FIXED in v7.0.0
+
+**Status:** fixed in v7.0.0 · found in a review of the picture copies, reproduced on the Orange Pi 5 Plus 2026-12-21 ·
+seen with 6.0.0; earlier releases were not run · no workaround · the fixes were compared with the software decoders
+sample by sample, not watched
+
+Two faults in the code that copies a decoded picture out of MPP's buffer.
+
+**Odd sizes.** VP8, VP9 and AV1 allow odd widths and heights. The CPU copy and repack, `vaGetImage`, `vaCreateImage` and
+`vaDeriveImage` took the chroma plane of a 4:2:0 picture as floor(h/2) rows of w samples. For an odd height the last
+chroma row was never written; for an odd width the last Cr sample of each row. With 6.0.0, the first frame of VP9 at
+1919x1079 (8-bit and 10-bit) had its last Cb row and its last Cr row and column wrong (960 Cb and 1,499 Cr samples of a
+frame); the luma was right.
+
+**Short strides.** MPP rounds the packed 10-bit row down when it states its stride, so at some widths the stride is one
+byte short of the row; 858 in AV1 and 1434 in VP9 Profile 2 are the two that were run on the board. The 10-bit copies
+replaced such a stride with a wider guess and read MPP's buffer at a pitch the hardware never used: a wrong picture,
+and at some widths a read past the end of the buffer. With 6.0.0 on the Orange Pi 5 Plus, the whole first frame of a
+10-bit AV1 clip at 858x480 was wrong (401,516 of 411,840 luma samples), and a VP9 Profile 2 clip at 1434x806 ended the
+`ffmpeg` command with a segmentation fault in 13 of 30 runs.
+
+**Fix (7.0.0):** an odd-sized picture has ceil(h/2) chroma rows of ceil(w/2) sample pairs, in the copies and in the
+image calls; where a stride or a client's buffer has no room for the extra row or sample, the copy stays at the luma
+size as before. MPP's stride is used as stated, and a picture whose rows would end outside MPP's buffer is refused. The
+opt-in RGA copy for 8-bit (`RKVA_RGA_COPY=1`) takes even sizes only.
+
+With 7.0.0 on the same board: VP9 at 1919x1079 has no sample that differs from the software decoder in the three
+frames compared sample by sample, 8-bit and 10-bit, and three more vectors of the VP9 conformance suite pass through
+FFmpeg, all three of odd size (192 of 305; 6.0.0: 189; no vector lost). The 1434x806 clip ran to its end in 10 of 10
+runs. Even sizes are unchanged in the clips compared: 4K AV1 (8-bit and 10-bit), 4K VP9 Profile 2 and 1080p HEVC
+Main 10 are identical to 6.0.0 in the 120 or 121 frames compared a clip. Every odd-size result is from FFmpeg's
+download of the picture; no player was run at an odd size, and VP8 was not compared (the VP8 test clips gave no frame
+through FFmpeg with either driver, KI-33).
+
+**What stays wrong (below the driver's copy, by what was measured):**
+- At the short-stride widths some columns are still wrong, because the stride MPP states does not hold the row the
+  hardware writes: 2 luma columns at 858x480 in 10-bit AV1 and 39 at 1434x806 in VP9 Profile 2, in the first frame of
+  one run (and their chroma). At 1434x806 no frame equals the software decoder, and what the wrong columns hold
+  changes from run to run. For AV1 the rounding is in MPP (`av1d_parser.c` sets the stride to width x bit depth / 8,
+  rounded down and aligned to 8, and the decoder aligns it to 16); for VP9 it is concluded from the pictures and was
+  not traced in MPP's source.
+- AV1 at odd sizes: the last row and the last column of the picture are wrong, with 6.0.0 and with 7.0.0 (1919x1079:
+  2,997 luma samples of a frame, 8-bit and 10-bit). The same copy code gives VP9 at that size without a differing
+  sample, which points at what the AV1 decoder delivers and not at the copy; MPP's buffer itself was not dumped.
+
+Runs: `evidence/2026-12-22-ticket-to-ride/`.
+
+---
+
+## KI-30: AV1 with order hints off does not decode — FIXED in v7.0.0
+
+**Status:** fixed in v7.0.0 · found while reviewing the header range checks, reproduced on the Orange Pi 5 Plus
+2026-12-22 · the line is in every release with AV1 (3.0.0 to 6.0.0); measured with 6.0.0 and FFmpeg · rare: libaom
+writes order hints unless told otherwise
+
+An AV1 sequence may switch order hints off (`enable_order_hint` = 0; libaom's `enable-order-hint=0`). The driver
+re-serialises every frame header for MPP with GStreamer's bit writer, which sizes the frame's `order_hint` field by the
+sequence's `order_hint_bits_minus_1` and expects -1 there when order hints are off. The driver passed on the value the
+client gave. FFmpeg leaves it 0, so one stray bit went into every frame header and MPP rejected the stream
+(`read_frame_header_obu Invalid repeated frame header OBU` in its log). By their sources, which were not run, Chromium
+leaves it 0 as well, and GStreamer's VA decoder passes its parser's -1 on as 255, which the driver's copy of the field
+reads as -1 again.
+
+On the Orange Pi 5 Plus a 1080p libaom clip encoded with `enable-order-hint=0` gave 2 of 60 frames through 6.0.0 and
+FFmpeg, neither of them right.
+
+**Fix (7.0.0):** the driver sets -1 when order hints are off and leaves the field out of its sequence comparison then.
+The clip decodes 60 of 60 frames, each equal to the software decoder; the same clip with order hints on is unchanged.
+One clip, 8-bit, through FFmpeg. Runs: `evidence/2026-12-22-ticket-to-ride/`.
+
+---
+
+## KI-31: `RKVA_SYNC_POLL=1` (the polling vaSyncSurface) returns decoding errors, 3.5.0 to 6.0.0 — FIXED in v7.0.0
+
+**Status:** fixed in v7.0.0 · found in a review, reproduced on the Orange Pi 5 Plus 2026-12-22 · 3.5.0 to 6.0.0 carry
+the same line (read in each tag); measured with 6.0.0 · only with the switch set, or when the output thread could not
+be started; the default path is not affected
+
+Since 3.5.0 an output thread per decoder takes the pictures from MPP. `RKVA_SYNC_POLL=1` brings back the polling
+`vaSyncSurface` of 3.0.0, and the driver falls back to it when the thread cannot be started. That branch took its 3 s
+deadline from one clock (`CLOCK_MONOTONIC`) and compared it with another (`CLOCK_REALTIME`), so a call whose picture
+was not ready yet gave up on its first pass and returned a decoding error.
+
+On the Orange Pi 5 Plus with `RKVA_SYNC_POLL=1`, 150-frame 1080p clips through FFmpeg and 6.0.0: no AV1 frame came out,
+H.264 lost 2 frames and HEVC and VP9 one each (FFmpeg stopped at the first error), with a `SyncSurface: TIMEOUT` line
+in the driver's log for each clip; `tests/multi-decode.sh` (four decoders at once) failed 3 of 3 runs.
+
+**Fix (7.0.0):** the deadline is compared on the clock it was taken from, and the polling loop drains only its own
+decoder. The same clips give 150 of 150 frames, each equal to the software decoder, with no timeout line, and
+`tests/multi-decode.sh` passes 3 of 3 runs. Runs: `evidence/2026-12-22-ticket-to-ride/`.
+
+---
+
+## KI-32: AV1 pictures in more tile groups than the driver's buffer table holds are refused (open)
+
+**Status:** open · seen on the Orange Pi 5 Plus 2026-12-22 · 6.0.0 and 7.0.0 behave the same · rare: it takes an
+encoder told to write that many tile groups
+
+FFmpeg hands the driver two buffers for every AV1 tile group of a picture, and the driver's table holds 256 buffers. A
+1080p libaom clip with 128 tiles in 128 tile groups a frame is refused when FFmpeg creates the buffers (`Failed to
+create slice data buffer … resource allocation failed`), and no frame comes out, with 6.0.0 and with 7.0.0. A clip of
+the same 128 tiles in fewer tile groups (libaom was asked for 100) decodes, each of its 8 frames equal to the software
+decoder, with both. Whether the hardware decoder would take more was not looked at. Runs:
+`evidence/2026-12-22-ticket-to-ride/`.
+
+---
+
+## KI-33: VP8 through FFmpeg's VA-API decoder gives no frame (open)
+
+**Status:** open · seen on the Orange Pi 5 Plus 2026-12-22 while testing 7.0.0 · 6.0.0 and 7.0.0 behave the same; by
+the source no release differs, but none older was run
+
+Four VP8 clips from libvpx (640x480, 1280x720, 1920x1080 and one with hidden frames) gave no frame through
+`ffmpeg -hwaccel vaapi`, with 6.0.0 and with 7.0.0 (MPP `+pd36`). MPP logs `vp8d_parser: decoder_frame_header err ret
+-1007`, the driver `decode_put_packet failed after retries`, and FFmpeg reports `Failed to end picture decode issue: 23
+(internal decoding error)`. mpv logs the same error for each frame of such a clip. FFmpeg's software decoder gives
+every frame of the four clips.
+
+FFmpeg hands a VA-API driver a VP8 frame without its frame tag (the first 3 bytes, 10 in a key frame). The driver
+passes what it is given on to MPP, and MPP's parser reads a frame header from the first bytes. No release has had code
+that writes the tag back. A client that sends the whole frame decodes: Chromium does, and so do the repository's test
+programs, which decode VP8 on the same board (`tests/va-kept-handles.sh`, apart from KI-27, and
+`tests/va-import-surfaces.sh`).
+
+**Workaround:** play VP8 with the software decoder (`mpv --hwdec=no`). Runs: `evidence/2026-12-22-ticket-to-ride/`.
 
 ---
 

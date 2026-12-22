@@ -18,20 +18,23 @@ Files: docs/branding/*.svg docs/branding/*.png
 Copyright: 2026 defcom5-rockchip <286489597+defcom5-rockchip@users.noreply.github.com>
 License: all-rights-reserved
  The Number Nine logo files and the release ticket in docs/branding/ (SVG and PNG) are © 2026 defcom5-rockchip, all
- rights reserved. They may
- be used to refer to this project — for example in articles, reviews, package listings or link previews. Scaling,
- converting between SVG and PNG and placing them on any background are fine; changes to the artwork, colours or
- proportions are modifications. Copies of this repository (forks, mirrors, source archives, packages) may include these
- files unchanged, but a fork published under another name must not use the logo as its own. Any other use, including
- modified versions or use for another project, needs permission: ask in an issue at
- https://github.com/defcom5-rockchip/rockchip-vaapi/issues. The logo is not covered by the LGPL-2.1-or-later licence,
+ rights reserved. They may be used to refer to this project — for example in articles, reviews, package listings or link
+ previews. Scaling, converting between SVG and PNG and placing them on any background are fine; changes to the artwork,
+ colours or proportions are modifications. Copies of this repository (forks, mirrors, source archives, packages) may
+ include these files unchanged, but a fork published under another name must not use them as its own. Any other use,
+ including modified versions or use for another project, needs permission: ask in an issue at
+ https://github.com/defcom5-rockchip/rockchip-vaapi/issues. These files are not covered by the LGPL-2.1-or-later licence,
  which covers the rest of the repository.
 Comment:
  Not installed by the binary package (debian/docs does not list
  docs/branding/). The typefaces outlined in the logo, Big Shoulders
  Display and Instrument Sans, are under the SIL Open Font License 1.1.
  The release ticket's lettering is outlined from Cooper Black, Stencil,
- Orator and OCR-A. No font files are included.
+ Orator and OCR-A in Adobe's versions; those are not under an open
+ licence. No font files or font software are included.
+ The copyright claimed in the release ticket is in the drawing. No rights
+ are claimed in the names Number Nine, Ticket to Ride, T2R or Rockchip,
+ which appear on it to name the release and the chips the driver is for.
 
 Files: src/hevc.c src/hevc.h
 Copyright: 2026 defcom5-rockchip <286489597+defcom5-rockchip@users.noreply.github.com>

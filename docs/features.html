@@ -186,7 +186,7 @@
     <p class="eyebrow">defcom5-rockchip <span class="sep">/</span> rockchip-vaapi <span class="sep">·</span> every feature</p>
     <h1 class="fh1">Every feature, on one page</h1>
     <div class="tags">
-      <span class="pill on">v6.0.0 "Imagine 128"</span>
+      <span class="pill on">v7.0.0 "Ticket to Ride"</span>
       <span class="pill">RK3588 / RK3588S</span>
       <span class="pill">Rockchip vendor kernel</span>
       <span class="pill">H.264 · HEVC · VP8 · VP9 · AV1</span>
@@ -217,7 +217,7 @@
         <tr><td>H.264</td><td>High 10</td><td><span class="since">2.1.3</span></td><td>Both High 10 conformance vectors bit-exact through FFmpeg <span class="since">4.0.0</span>.</td></tr>
         <tr><td>HEVC</td><td>Main</td><td><span class="since">2.1.0</span></td><td>Slices that use SPS-level reference sets are rewritten with inline sets, and the PPS is rebuilt per picture with the stream's scaling lists <span class="since">4.0.0</span>. JCT-VC-HEVC_V1: 141 of 147; the rest are hardware limits or vectors FFmpeg's own decoder fails too.</td></tr>
         <tr><td>HEVC</td><td>Main 10</td><td><span class="since">2.1.3</span></td><td>Decodes and displays without a copy in mpv and Firefox.</td></tr>
-        <tr><td>VP8</td><td>Versions 0–3</td><td><span class="since">1.0</span></td><td>Offered since the original driver; not part of our conformance runs.</td></tr>
+        <tr><td>VP8</td><td>Versions 0–3</td><td><span class="since">1.0</span></td><td>Offered since the original driver; not part of our conformance runs. Decodes when the client sends the whole frame, as Chromium does (shown with the repository's tests); through FFmpeg and mpv no frame comes out (<a href="https://github.com/defcom5-rockchip/rockchip-vaapi/blob/main/KNOWN-ISSUES.md#ki-33-vp8-through-ffmpegs-va-api-decoder-gives-no-frame-open">KI-33</a>).</td></tr>
         <tr><td>VP9</td><td>Profile 0 (8-bit)</td><td><span class="since">1.0</span></td><td>Widths that are not a multiple of 16 (2970×2160 Academy-ratio masters) display correctly <span class="since">2.0.0</span>, first shipped in the 1.0.11 VP9-alignment build.</td></tr>
         <tr><td>VP9</td><td>Profile 2 (10-bit)</td><td><span class="since">2.1.3</span></td><td>Decodes and displays without a copy.</td></tr>
         <tr><td>AV1</td><td>Main, 8- and 10-bit</td><td><span class="since">3.0.0</span></td><td>Fluster, with Plaid Pi's MPP <code>+pd35</code>: 215 of 242 libaom vectors and 34 of 36 Chromium vectors match the reference checksums (213 and 31 with older MPP builds, which do not apply film grain). Most misses are tiny frames and spatial layers that the decoder itself gets wrong; KI-13 lists them all.</td></tr>
@@ -256,6 +256,8 @@
       <li><span class="since">4.5.0</span><div><b>Imported surfaces.</b> A client that hands the driver its own dma-buf gets each picture written into it. A request the driver cannot honour is refused instead of silently given a private buffer.</div></li>
       <li><span class="since">5.0.0</span><div><b>AV1: a write fence on every buffer the client holds</b>, signalled when the picture is in it, so the GPU, the compositor and the display controller wait for the copy. The few buffers the GPU is still reading when the next picture arrives (under 1&nbsp;%) are fenced through the kernel's sync-file interface.</div></li>
       <li><span class="since">6.0.0</span><div><b>The RGA's 10-bit work is checked.</b> Its output is compared with the CPU's repack before it is trusted. A librga or kernel without the RGA3 10-bit mode makes the RGA write packed 10-bit, a green and purple picture squeezed to the left; the driver then repacks on the CPU. 10-bit widths that are not a multiple of 4 stay on the CPU (<a href="https://github.com/defcom5-rockchip/rockchip-vaapi/blob/main/KNOWN-ISSUES.md#ki-28-10-bit-pictures-green-and-purple-squeezed-to-the-left-with-a-librga-that-lacks-the-rga3-10-bit-mode--fixed-in-v600">KI-28</a>).</div></li>
+      <li><span class="since">7.0.0</span><div><b>Odd sizes and short strides.</b> A VP9 picture of odd width or height keeps its last chroma row and the last Cr sample of each row, and MPP's stride is used as MPP states it: a VP9 Profile&nbsp;2 clip at 1434x806 no longer ends FFmpeg with a segmentation fault. AV1 at odd sizes has its last row and column wrong as before, below the driver's copy (<a href="https://github.com/defcom5-rockchip/rockchip-vaapi/blob/main/KNOWN-ISSUES.md#ki-29-odd-sized-pictures-lose-their-last-chroma-row-vp9-profile-2-can-crash-the-client-at-some-widths--fixed-in-v700">KI-29</a>).</div></li>
+      <li><span class="since">7.0.0</span><div><b>AV1 with order hints off decodes.</b> One stray bit went into every frame header the driver writes for MPP (<a href="https://github.com/defcom5-rockchip/rockchip-vaapi/blob/main/KNOWN-ISSUES.md#ki-30-av1-with-order-hints-off-does-not-decode--fixed-in-v700">KI-30</a>).</div></li>
       <li><span class="since">5.0.0</span><div><b>RGA copies wait for the GPU's readers.</b> They now wait for every fence on the destination, the GPU's read fences included. An AV1 copy into a buffer the browser holds, with the fence on, waits for its readers before the copy instead.</div></li>
     </ul>
   </section>
@@ -304,7 +306,7 @@
         <tr><td><code>RKVA_HIDE_AV1</code></td><td><span class="since">3.0.0</span></td><td>Hide AV1.</td></tr>
         <tr><td><code>RKVA_RGA_P010=0</code>, <code>RKVA_RGA_COPY=0|1</code></td><td><span class="since">2.2.0</span></td><td>Choose the copy engine: CPU or RGA. From 6.0.0 the RGA's 10-bit output is checked first, and a wrong one switches 10-bit to the CPU by itself.</td></tr>
         <tr><td><code>RKVA_ZERO_COPY=0</code></td><td><span class="since">3.5.0</span></td><td>Copy 8-bit pictures instead of exporting the decoder's buffer. Nothing forces zero-copy on; from 5.5.0 a client earns it.</td></tr>
-        <tr><td><code>RKVA_SYNC_POLL=1</code></td><td><span class="since">3.5.0</span></td><td>The 1&nbsp;ms polling of 3.0.0 instead of the output thread; it also turns the write fence off.</td></tr>
+        <tr><td><code>RKVA_SYNC_POLL=1</code></td><td><span class="since">3.5.0</span></td><td>The 1&nbsp;ms polling of 3.0.0 instead of the output thread; it also turns the write fence off. It returned decoding errors from 3.5.0 to 6.0.0 and works again in 7.0.0 (<a href="https://github.com/defcom5-rockchip/rockchip-vaapi/blob/main/KNOWN-ISSUES.md#ki-31-rkva_sync_poll1-the-polling-vasyncsurface-returns-decoding-errors-350-to-600--fixed-in-v700">KI-31</a>).</td></tr>
         <tr><td><code>RKVA_PACE</code>, <code>RKVA_PACE_START</code>, <code>RKVA_PACE_START_MS</code></td><td><span class="since">3.5.0</span></td><td>AV1 pacing depth and start window for browsers.</td></tr>
         <tr><td><code>RKVA_AV1_NO_DEFER</code></td><td><span class="since">3.5.0</span></td><td>Always decode early-synced AV1 pictures twice, as with other MPP builds.</td></tr>
         <tr><td><code>RKVA_AV1_NO_GRAIN</code></td><td><span class="since">3.0.0</span></td><td>No film grain.</td></tr>
@@ -322,8 +324,8 @@
     <div class="table"><table>
       <thead><tr><th>Chip</th><th>Status</th></tr></thead>
       <tbody>
-        <tr><td>RK3588</td><td>Tested on the Orange Pi 5 Plus (4.5.0, 5.0.0, 5.5.0 and 6.0.0, on Plaid Pi Plus with Mesa's Panthor driver). Rock 5B should work.</td></tr>
-        <tr><td>RK3588S</td><td>Tested on the Orange Pi 5B up to 4.0.0, with Arm's Mali driver. 4.5.0, 5.0.0, 5.5.0 and 6.0.0 have not run on it. Orange Pi 5, Rock 5A and 5C should work.</td></tr>
+        <tr><td>RK3588</td><td>Tested on the Orange Pi 5 Plus (4.5.0, 5.0.0, 5.5.0, 6.0.0 and 7.0.0, on Plaid Pi Plus with Mesa's Panthor driver). Rock 5B should work.</td></tr>
+        <tr><td>RK3588S</td><td>Tested on the Orange Pi 5B up to 4.0.0, with Arm's Mali driver. 4.5.0, 5.0.0, 5.5.0, 6.0.0 and 7.0.0 have not run on it. Orange Pi 5, Rock 5A and 5C should work.</td></tr>
         <tr><td>RK3576</td><td>Untested. Its decoder has AV1, but this driver's AV1 path has only run on RK3588.</td></tr>
         <tr><td>RK356x</td><td>Untested; no AV1 decoder.</td></tr>
       </tbody>
@@ -347,14 +349,14 @@
   <section id="made">
     <h2>How it is made</h2>
     <p>Releases are measured on real boards; from 3.0.0 each has an <code>evidence/</code> folder with the runs. Before a release, four separate review agents go over the code, the claims, the integration and the docs.</p>
-    <p>The fork's driver work was designed and written with <b>Claude</b>, Anthropic's AI model, credited per commit in the <code>Co-Authored-By</code> trailers. <b>defcom5-rockchip</b> sets the design constraints, reviews every change and runs the hardware tests.</p>
+    <p>The fork's driver work was designed and written with <b>Claude</b>, Anthropic's AI model, credited per commit in the <code>Co-Authored-By</code> trailers. <b>defcom5-rockchip</b> sets the design constraints and decides what ships. Since 5.5.0 Claude also runs the board tests and Claude review agents check each release; the README says who did what for each release.</p>
     <p class="muted">The base driver is the work of Eduardo García-Mádico Portabella (<a href="https://github.com/woodyst/rockchip-vaapi">woodyst/rockchip-vaapi</a>); truongsinh contributed the stride fixes; the AV1 bit writer comes from the GStreamer project. LGPL-2.1-or-later.</p>
   </section>
 
   <footer>
     <div class="credit">
       <span>Source → <a href="https://github.com/defcom5-rockchip/rockchip-vaapi">github.com/defcom5-rockchip/rockchip-vaapi</a></span>
-      <span class="muted">Releases are named after Number Nine's graphics cards; 5.0.0, 5.5.0 and 6.0.0 "Imagine 128" after its card of 1994, generally called the first 128-bit graphics card. Number Nine is a tribute; this project is not affiliated with or endorsed by Number Nine, the successors to its assets, or Rockchip.</span>
+      <span class="muted">Releases are named after Number Nine's graphics hardware; 5.0.0, 5.5.0 and 6.0.0 "Imagine 128" after its card of 1994, generally called the first 128-bit graphics card; 7.0.0 "Ticket to Ride" after the graphics chip of its Revolution 3D card of 1997. Number Nine is a tribute; this project is not affiliated with or endorsed by Number Nine, the successors to its assets, or Rockchip.</span>
     </div>
   </footer>
 

@@ -128,14 +128,15 @@
 <main class="wrap">
 
   <header class="reveal">
-    <p class="eyebrow">defcom5-rockchip <span class="sep">/</span> rockchip-vaapi <span class="sep">·</span> update 2026-12-21</p>
-    <h1>10-bit right with any librga. Imagine 128.</h1>
+    <p class="eyebrow">defcom5-rockchip <span class="sep">/</span> rockchip-vaapi <span class="sep">·</span> update 2026-12-22</p>
+    <h1>VP9 odd sizes keep their last row, one crash gone. Ticket to Ride.</h1>
     <div class="tags">
-      <span class="pill on">v6.0.0</span>
+      <span class="pill on">v7.0.0</span>
       <span class="pill">RK3588 / RK3588S</span>
       <span class="pill">Rockchip vendor kernel</span>
       <span class="pill">H.264 · HEVC · VP8 · VP9 · AV1</span>
     </div>
+    <p class="lede"><b>7.0.0 "Ticket to Ride"</b> is the outcome of a <b>review of the driver's own code</b>: its buffer lifetimes, its picture copies and its header writers. <b>VP9</b> pictures of <b>odd width or height</b> keep their last chroma row and the last Cr sample of each row, a VP9 Profile&nbsp;2 clip at 1434x806 no longer <b>ends FFmpeg with a segmentation fault</b>, AV1 with <b>order hints off</b> decodes, and what a client hands the driver is checked before it is used (<a href="https://github.com/defcom5-rockchip/rockchip-vaapi/blob/main/KNOWN-ISSUES.md#ki-29-odd-sized-pictures-lose-their-last-chroma-row-vp9-profile-2-can-crash-the-client-at-some-widths--fixed-in-v700">KI-29</a>, <a href="https://github.com/defcom5-rockchip/rockchip-vaapi/blob/main/KNOWN-ISSUES.md#ki-30-av1-with-order-hints-off-does-not-decode--fixed-in-v700">KI-30</a>, <a href="https://github.com/defcom5-rockchip/rockchip-vaapi/blob/main/KNOWN-ISSUES.md#ki-31-rkva_sync_poll1-the-polling-vasyncsurface-returns-decoding-errors-350-to-600--fixed-in-v700">KI-31</a>). In the clips compared (4K AV1, 4K VP9 Profile&nbsp;2, 1080p HEVC Main&nbsp;10), even-sized pictures are identical to 6.0.0's, frame for frame.</p>
     <p class="lede"><b>6.0.0 "Imagine 128"</b> checks the RGA 2D engine's <b>10-bit output</b> against the CPU before trusting it. With a librga or kernel that does not pass the RGA3 10-bit mode on (Rockchip's prebuilt librga 1.10.3, for one) the RGA wrote packed 10-bit, which showed as a green and purple picture squeezed to the left. The driver now notices and repacks on the CPU instead (<a href="https://github.com/defcom5-rockchip/rockchip-vaapi/blob/main/KNOWN-ISSUES.md#ki-28-10-bit-pictures-green-and-purple-squeezed-to-the-left-with-a-librga-that-lacks-the-rga3-10-bit-mode--fixed-in-v600">KI-28</a>, issue #4).</p>
     <p class="lede"><b>5.5.0 "Imagine 128"</b> gives <b>Chrome and Chromium 160</b> and newer the <b>VA-API video processing</b> they need to decode in hardware. From version 160 they clear every decode surface with a video processing blit and decode in software when the driver cannot do it, and no release up to 5.0.0 can: Chrome Beta 160 with 5.0.0 decoded 4K60 AV1 in software and dropped 40&nbsp;% of the frames. 5.5.0 offers Chromium a scaled copy between NV12 and P010 surfaces and nothing more; with it Chrome Beta 160 decodes 4K60 VP9 and AV1 in hardware on an Orange Pi 5 Plus, with 3 to 5 of about 7,500 frames dropped in two minutes. Chromium 160 was not run. Chrome 160's stable release is planned for 2027-01-05: install 5.5.0 before it reaches you (step 2 below; the same package, and the same <code>vgem</code> step for AV1). 8-bit zero-copy now has to be earned, so mpv's <code>--vo=dmabuf-wayland</code> shows its pictures in order again (KNOWN-ISSUES <a href="https://github.com/defcom5-rockchip/rockchip-vaapi/blob/main/KNOWN-ISSUES.md#ki-25-chromechromium-160-and-newer-need-va-api-video-processing-to-decode-in-hardware-at-all--fixed-in-v550">KI-25</a>, <a href="https://github.com/defcom5-rockchip/rockchip-vaapi/blob/main/KNOWN-ISSUES.md#ki-26-mpv---vodmabuf-wayland--8-bit-pictures-out-of-order-a-kept-export-handle-and-zero-copy--fixed-in-v550">KI-26</a>). <a href="features.html">Every feature, on one&nbsp;page&nbsp;→</a></p>
     <p class="lede"><b>5.0.0 "Imagine 128"</b> puts a <b>write fence</b> on every AV1 buffer Chrome and Chromium import. The GPU, the compositor and the display controller wait until the decoded picture has landed in it, so demanding AV1 scenes no longer flash a band of an older frame: on an Orange Pi 5 Plus with Chrome 158 and YouTube's 4K60 AV1 stream, 267 flashes in a six-minute stretch of hard scenes became 0 or 1 (seven runs), at no cost in dropped frames. Chromium takes the same path but was not run. It needs the kernel's <code>vgem</code> module (step 3 below).</p>
@@ -174,10 +175,10 @@
       <li>
         <div class="body">
           <h3>Install the packaged VA-API driver</h3>
-          <p class="muted">Release 6.0.0 "Imagine 128". Grab it from the release; upgrading from 3.x, 4.0.0, 4.5.0, 5.0.0 or 5.5.0 is the same command (add <code>--allow-change-held-packages</code> if your image holds it).</p>
+          <p class="muted">Release 7.0.0 "Ticket to Ride". Grab it from the release; upgrading from 3.x, 4.0.0, 4.5.0, 5.0.0, 5.5.0 or 6.0.0 is the same command (add <code>--allow-change-held-packages</code> if your image holds it).</p>
           <div class="term"><div class="bar"><span class="dot"></span><span class="name">bash</span></div><button class="copy">Copy</button><pre>cd /tmp
-wget https://github.com/defcom5-rockchip/rockchip-vaapi/releases/download/v6.0.0/rockchip-vaapi_6.0.0-1_arm64.deb
-sudo apt install ./rockchip-vaapi_6.0.0-1_arm64.deb</pre></div>
+wget https://github.com/defcom5-rockchip/rockchip-vaapi/releases/download/v7.0.0/rockchip-vaapi_7.0.0-1_arm64.deb
+sudo apt install ./rockchip-vaapi_7.0.0-1_arm64.deb</pre></div>
           <p class="muted" style="margin-top:10px">If apt says <code>librga2</code> or <code>librockchip-mpp1</code> is not installable, add your image's Rockchip multimedia repository first. Or download from the <a href="https://github.com/defcom5-rockchip/rockchip-vaapi/releases">Releases page</a>.</p>
         </div>
       </li>
@@ -238,7 +239,7 @@ media.hevc.enabled                    = true   <span class="c"># HEVC only</span
         <div class="body">
           <h3>Verify AV1</h3>
           <p>Play an AV1 title (YouTube serves most 4K as AV1; <b>Stats for nerds</b> shows <code>av01…</code>). Then:</p>
-          <div class="term"><div class="bar"><span class="dot"></span><span class="name">while it plays</span></div><button class="copy">Copy</button><pre>vainfo | grep -E 'Driver version|AV1'   <span class="c"># 6.0.0 Number Nine "Imagine 128", VAProfileAV1Profile0</span>
+          <div class="term"><div class="bar"><span class="dot"></span><span class="name">while it plays</span></div><button class="copy">Copy</button><pre>vainfo | grep -E 'Driver version|AV1'   <span class="c"># 7.0.0 Number Nine "Ticket to Ride", VAProfileAV1Profile0</span>
 grep av1d /proc/interrupts            <span class="c"># the AV1 engine's interrupt count climbs, one per frame</span>
 sudo fuser /dev/mpp_service           <span class="c"># the browser's media process holds the decoder</span></pre></div>
         </div>
@@ -271,7 +272,10 @@ sed 's|^Exec=/usr/bin/firefox|Exec=env LIBVA_DRIVER_NAME=rockchip MOZ_DISABLE_RD
   </section>
 
   <section class="reveal">
-    <h2>What 6.0.0 adds</h2>
+    <h2>What 7.0.0 fixes</h2>
+    <p>7.0.0 comes out of two review passes over the driver, one on its buffer lifetimes and one on the code that copies a decoded picture out of MPP's buffer, and a fuzz test of the header code. A 4:2:0 picture of odd height has one more chroma row than half its height, and the copies left it out; MPP states a 10-bit stride one byte short at some widths, and the copies read its buffer at a wider pitch, at some widths past its end. Both are fixed, with what stays wrong below the driver's copy written down (<a href="https://github.com/defcom5-rockchip/rockchip-vaapi/blob/main/KNOWN-ISSUES.md#ki-29-odd-sized-pictures-lose-their-last-chroma-row-vp9-profile-2-can-crash-the-client-at-some-widths--fixed-in-v700">KI-29</a>). AV1 streams with order hints off decode (<a href="https://github.com/defcom5-rockchip/rockchip-vaapi/blob/main/KNOWN-ISSUES.md#ki-30-av1-with-order-hints-off-does-not-decode--fixed-in-v700">KI-30</a>), the polling <code>vaSyncSurface</code> of <code>RKVA_SYNC_POLL=1</code> works again after returning errors since 3.5.0 (<a href="https://github.com/defcom5-rockchip/rockchip-vaapi/blob/main/KNOWN-ISSUES.md#ki-31-rkva_sync_poll1-the-polling-vasyncsurface-returns-decoding-errors-350-to-600--fixed-in-v700">KI-31</a>), and a picture whose parameters are outside the standards is refused; before, the driver could read past an array.</p>
+    <p>On an Orange Pi 5 Plus, VP9 at 1919x1079 now matches the software decoder in every sample of the frames compared, 8-bit and 10-bit; three more vectors of the VP9 conformance suite pass, all of odd size; a VP9 Profile&nbsp;2 clip at 1434x806 that ended FFmpeg with a segmentation fault in 13 of 30 runs with 6.0.0 ran to its end in 10 of 10; 4K AV1, 4K VP9 Profile&nbsp;2 and 1080p HEVC Main&nbsp;10 are identical to 6.0.0 in the 120 or 121 frames compared a clip, and three AV1 Fluster suites, the HEVC version&nbsp;1 suite and the H.264 suite give the same result for every vector, with the same decoder interrupt counts. The pictures were compared, not watched. Found on the way and still open: VP8 through FFmpeg gives no frame, with 6.0.0 and 7.0.0 alike (<a href="https://github.com/defcom5-rockchip/rockchip-vaapi/blob/main/KNOWN-ISSUES.md#ki-33-vp8-through-ffmpegs-va-api-decoder-gives-no-frame-open">KI-33</a>).</p>
+    <h2>What 6.0.0 added</h2>
     <p>MPP decodes 10-bit video to a packed format, and the driver repacks every 10-bit picture into P010; the RGA3 2D engine does that repack. It writes P010 only when librga and the kernel's RGA3 driver both pass its 10-bit mode on (<a href="https://github.com/airockchip/librga/issues/45">airockchip/librga#45</a>). With a librga that does not, such as Rockchip's prebuilt librga 1.10.3, the RGA reported success and wrote the packed format, and every 10-bit picture showed green and purple, squeezed to the left (<a href="https://github.com/defcom5-rockchip/rockchip-vaapi/issues/4">issue #4</a>). The driver now checks the RGA's output against the CPU repack before trusting it, and repacks on the CPU when they differ; until the check has decided, no picture is shown from the RGA unchecked. 10-bit widths that are not a multiple of 4, and odd heights, stay on the CPU, where the kernel's RGA3 driver would log an alignment error for every picture.</p>
     <p>On an Orange Pi 5 Plus with Rockchip's librga 1.10.3, 10-bit AV1, HEVC and VP9 clips matched FFmpeg's software decoders in 0 of 60 frames with 5.5.0 and in 60 of 60 with 6.0.0; with the image's librga 6.0.0 keeps the RGA lane, 60 of 60 at 720p to 2160p.</p>
     <h2>What 5.5.0 added</h2>
@@ -299,7 +303,7 @@ sed 's|^Exec=/usr/bin/firefox|Exec=env LIBVA_DRIVER_NAME=rockchip MOZ_DISABLE_RD
   <footer class="reveal">
     <div class="credit">
       <span>Source &amp; reproducer → <a href="https://github.com/defcom5-rockchip/rockchip-vaapi">github.com/defcom5-rockchip/rockchip-vaapi</a></span>
-      <span class="muted">Base driver: woodyst (Eduardo García-Mádico Portabella). PR&nbsp;#2 fixes: truongsinh. VP9 64-align fix, AV1 (3.0.0), 3.5.0, the 4.0.0 H.264/HEVC conformance work, the 4.5.0 surface import + packaging, the 5.0.0 write fence, the 5.5.0 video processing and zero-copy rule, the 6.0.0 RGA 10-bit check: defcom5-rockchip.</span>
+      <span class="muted">Base driver: woodyst (Eduardo García-Mádico Portabella). PR&nbsp;#2 fixes: truongsinh. VP9 64-align fix, AV1 (3.0.0), 3.5.0, the 4.0.0 H.264/HEVC conformance work, the 4.5.0 surface import + packaging, the 5.0.0 write fence, the 5.5.0 video processing and zero-copy rule, the 6.0.0 RGA 10-bit check, the 7.0.0 review fixes: defcom5-rockchip.</span>
     </div>
     <p class="sig">Diagnosed, fixed, and hardware-verified on real silicon — co-authored with Claude (Opus 5, Fable 5, Opus 5.5, Fable 5.1, Fable 5.2).</p>
   </footer>

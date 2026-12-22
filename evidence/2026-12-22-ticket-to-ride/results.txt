@@ -1,0 +1,137 @@
+# 7.0.0 "Ticket to Ride" on an Orange Pi 5 Plus, 2026-12-22. See README.md for the board, the clips and the method.
+# "6.0.0" is the release package's driver file (.so 5cd8fff1), "7.0.0" the driver file of
+# rockchip-vaapi_7.0.0-1_arm64.deb (.so c6f512c0). Both were run in the same session, 6.0.0 again where its number is
+# given, unless a line says otherwise.
+
+## 1. Even sizes, 7.0.0 against 6.0.0, the first 120 or 121 frames of each clip (md5 of every downloaded frame)
+AV1 8-bit 3840x2160 60 fps, light stretch       120 frames, 120 equal
+AV1 8-bit 3840x2160 60 fps, heavy stretch       120 frames, 120 equal
+AV1 10-bit HDR10 3840x2160 60 fps               121 frames, 121 equal
+VP9 Profile 2 HDR10 3840x2160 60 fps            121 frames, 121 equal
+HEVC Main 10 1920x1080 60 fps                   121 frames, 121 equal
+# The short clips, 150 frames at 1920x1080 on the default path, against the software decoder: H.264, HEVC, VP9, VP9
+# with alternate reference frames and AV1 give 150 of 150 equal with 6.0.0 and with 7.0.0, and the same md5 lists.
+
+## 2. Odd sizes and short strides against the software decoder, sample by sample (KI-29)
+# samples that differ; in brackets the rows and columns that hold one (first..last: how many)
+6.0.0, frame 0
+vp9-8-1919x1079   Y 0; Cb 960 (rows 539..539: 1; cols 0..959: 960); Cr 1499 (rows 0..539: 540; cols 0..959: 960)
+vp9-10-1919x1079  Y 0; Cb 960 (rows 539..539: 1; cols 0..959: 960); Cr 1499 (rows 0..539: 540; cols 0..959: 960)
+av1-8-1919x1079   Y 2997 (rows 0..1078: 1079; cols 0..1918: 1919); Cb 1499 (rows 0..539: 540; cols 0..959: 960);
+                  Cr 1499 (rows 0..539: 540; cols 0..959: 960)
+av1-10-1919x1079  the same three counts
+av1-10-858x480    Y 401516 (rows 1..479: 479; cols 0..857: 858); Cb 101976 (rows 0..239: 240; cols 0..428: 429);
+                  Cr 102007 (rows 0..239: 240; cols 0..428: 429)
+7.0.0
+vp9-8-1919x1079   frames 0, 15 and 29: Y 0; Cb 0; Cr 0
+vp9-10-1919x1079  frames 0, 15 and 29: Y 0; Cb 0; Cr 0
+av1-8-1919x1079   frame 0: Y 2997 (rows 0..1078: 1079; cols 0..1918: 1919); Cb 1499 (rows 0..539: 540; cols 0..959: 960);
+                  Cr 1499 (rows 0..539: 540; cols 0..959: 960)
+av1-10-1919x1079  frame 0: the same three counts
+av1-10-858x480    frame 0: Y 479 (rows 1..479: 472; cols 0..857: 2); Cb 233 (rows 0..239: 233; cols 0..0: 1);
+                  Cr 7 (rows 27..219: 7; cols 428..428: 1)
+vp9-10-1434x806   frame 0: Y 31392 (rows 1..805: 805; cols 0..38: 39); Cb 8036 (rows 1..402: 402; cols 0..19: 20);
+                  Cr 7638 (rows 1..402: 402; cols 0..18: 19)
+# 6.0.0 at VP9 1919x1079: the last Cb row, and the last Cr row and column. AV1 at 1919x1079: the last row and the last
+# column, with both drivers. 6.0.0 at 858x480: the whole frame.
+# All 30 frames by md5 after conversion to NV12 or P010 (7.0.0 / 6.0.0 frames equal to the software decoder):
+#   VP9 8-bit 1919x1079 30 / 0 · VP9 8-bit 854x480 30 / 30 · VP9 10-bit 1920x1080 30 / 30 · AV1 8-bit 1920x1080 (two
+#   encoders) 30 / 30. The 10-bit and AV1 clips at 1919x1079, 858x480 and 1434x806 give 0 / 0: at odd widths swscale's
+#   conversion of the software picture differs, so for those clips only the sample compare above counts.
+
+## 3. VP9 Profile 2 at 1434x806 through the ffmpeg command, series of ten runs (KI-29)
+6.0.0   three series: 7 clean exits and 3 segmentation faults (runs 1, 6, 8); 6 and 4 (runs 1, 2, 5, 10);
+        4 and 6 (runs 3, 4, 6, 8, 9, 10)
+7.0.0   10 clean exits, 30 frames each; no frame equal to the software decoder; 6 different md5 lists in the 10 runs
+# 6.0.0's third series ran next to 7.0.0's, the other two six to seven hours before. Two earlier builds of 7.0.0's
+# code, before the last fixes: 10 clean exits each.
+
+## 4. AV1 with order hints off (KI-30), 60 frames against the software decoder
+6.0.0   order hints on    60 of 60 equal
+6.0.0   order hints off   2 frames out, 0 equal; MPP: "read_frame_header_obu Invalid repeated frame header OBU"
+7.0.0   order hints on    60 of 60 equal
+7.0.0   order hints off   60 of 60 equal
+
+## 5. Polling vaSyncSurface, RKVA_SYNC_POLL=1 (KI-31), 150 frames against the software decoder
+6.0.0   H.264 148 out, 148 equal · HEVC 149, 149 · VP9 (alternate reference frames) 149, 149 · AV1 0
+        one "SyncSurface: TIMEOUT" line in the driver's log for each clip
+        tests/multi-decode.sh, four decoders, 120 frames, 3 rounds: 0 ok, 3 fail
+7.0.0   H.264 150 out, 150 equal · HEVC 150, 150 · VP9 150, 150 · AV1 150, 150; no TIMEOUT line
+        tests/multi-decode.sh, four decoders, 120 frames, 3 rounds: 3 ok, 0 fail
+# 6.0.0's lines are from a run seven hours earlier in the same boot.
+
+## 6. Fluster through FFmpeg's VA-API decoders (decoder interrupts during the suite in brackets)
+                                    6.0.0               7.0.0               per vector
+AV1-TEST-VECTORS                    215 of 242 [587]    215 of 242 [587]    identical
+CHROMIUM-8bit-AV1-TEST-VECTORS      11 of 13 [1698]     11 of 13 [1698]     identical
+CHROMIUM-10bit-AV1-TEST-VECTORS     23 of 23 [175]      23 of 23 [175]      identical
+JCT-VC-HEVC_V1                      141 of 147 [4583]   141 of 147 [4583]   identical
+JVT-AVC_V1                          111 of 135 [6156]   111 of 135 [6157]   identical
+VP9-TEST-VECTORS                    189 of 305 [1982]   192 of 305 [1982]   three more pass, none lost:
+                                    vp90-2-11-size-351x287, -351x288 and -352x287
+# The HEVC, H.264 and VP9 counts are those of the first of the two decoder cores; the second has the same count
+# (H.264: 6157 with 6.0.0, 6156 with 7.0.0). The AV1 counts are the AV1 decoder's, with none on the other cores.
+# 6.0.0's AV1 and HEVC runs are from eight hours earlier in the same boot; the H.264 and VP9 suites ran back to back.
+
+## 7. The repository's own tests, the same lines with 6.0.0 and with 7.0.0
+tests/va-export-before-decode       the four descriptions identical (NV12 and P010 as created)
+tests/va-import-surfaces.sh         ALL PASS
+tests/va-vpp.sh                     pixel checks 0 failures in 4178; every stage passes except one line of the
+                                    RKVA_VPP=1 run, "open file descriptors: 8 before, 9 after" (script exit 1)
+tests/va-kept-handles.sh            one failure, "hidden reuse: vaSyncSurface failed" (KI-27, open; script exit 1)
+tests/multi-decode.sh               H.264, HEVC, VP9 and AV1 at once, 120 frames, 5 rounds: 5 ok, 0 fail
+tests/abandon-soak.sh (7.0.0 only)  5 minutes, 97 plays: the player's dma-buf descriptors 43 to 53, mean 46; exit 0
+Out of descriptors (ulimit -n 40, 30, 24, 20, 16) and with descriptor 0 closed: FFmpeg ends with exit 0 in every
+case with both drivers; no hang, no crash.
+RKVA_RGA_COPY=1 at 1919x1079 (VP9 and AV1 8-bit, 7.0.0): 30 frames, the md5 list of the run without the switch.
+
+## 8. Tile groups (KI-32), 8 frames against the software decoder
+128 tiles, libaom asked for 100 tile groups    6.0.0: 8 of 8 equal    7.0.0: 8 of 8 equal
+128 tiles in 128 tile groups                   6.0.0: 0 frames out    7.0.0: 0 frames out
+                                               FFmpeg: "Failed to create slice data buffer (size 19): 2
+                                               (resource allocation failed)"
+# No picture with more than 64 slice-data buffers was decoded on the board: the fix for those was checked on a PC.
+
+## 9. Players, full screen on a 3840x2160 screen, frames dropped as the players count them (not watched)
+mpv 0.42.0, the image's defaults, 20 s (about 1,200 frames), the drivers in turn
+                                    6.0.0          7.0.0
+AV1 8-bit 4K60, three runs          27, 32, 23     21, 24, 31
+HEVC 8-bit 4K60, three runs         25, 15, 24     17, 23, 14
+AV1 10-bit HDR10 4K60               536            548
+HEVC Main 10 1440p60                478            492
+VP9 Profile 2 HDR10 4K60            476            513
+# Nearly all 8-bit drops fall in the first two seconds (after them: 0 to 5 with 6.0.0, 0 to 6 with 7.0.0). Ten more
+# 4 s starts of the AV1 8-bit clip, the drivers in turn, sorted: 6.0.0 16 18 23 23 24 24 26 26 28 28;
+# 7.0.0 15 15 17 18 20 20 22 27 28 29. The 10-bit clips drop about two frames in five with both drivers; with the
+# build before the last fix the three 10-bit counts were 533, 491, 494 (6.0.0) and 524, 489, 492.
+Firefox 162.0.1, 18 s, one run: frames decoded / dropped
+AV1 8-bit 4K60                      1069 / 43      1070 / 46
+AV1 10-bit HDR10 4K60               930 / 851      922 / 846
+HEVC 8-bit 4K60                     1076 / 40      1076 / 42
+HEVC Main 10 1440p60                1078 / 54      1078 / 46
+VP9 Profile 2 HDR10 4K60            1073 / 121     1073 / 177
+# The VP9 clip fifteen more times, the drivers in turn (1,069 to 1,074 frames decoded each run). Dropped, sorted:
+#   6.0.0  121 121 126 137 143 151 152 163 169 172 174 174 175 176 184 208   (median 166)
+#   7.0.0  117 128 138 140 141 145 150 154 155 161 163 171 174 177 181 183   (median 154.5)
+# 7.0.0 dropped more in 9 of the 16 pairs and fewer in 7.
+# Firefox drops most frames of the AV1 10-bit 4K60 clip with both drivers; that was not looked at for this release.
+
+## 10. VP8 through FFmpeg (KI-33)
+Four libvpx clips (640x480, 1280x720, 1920x1080 and 1920x1080 with hidden frames; one more at 1919x1079):
+6.0.0   0 frames out of each; MPP: "vp8d_parser: decoder_frame_header err ret -1007"
+7.0.0   the same
+FFmpeg's software decoder gives every frame. So VP8 at an odd size could not be compared.
+
+## 11. Fuzz, tests/fuzz/fuzz.sh 300 on this release's driver code (x86-64, clang 21.1.8)
+target        runs in 301 s   result
+av1 valid     2,373,114       no crash, 0 UBSan reports
+av1 raw       3,096,757       no crash, 0 UBSan reports
+hevc valid    5,414,676       no crash, 0 UBSan reports
+hevc raw      4,514,587       no crash, 7 UBSan reports: signed overflow of picture order counts
+                              (src/hevc.c lines 349, 350, 469, 538, 540), the reports the script's head names
+h264 valid    7,196,270       no crash, 0 UBSan reports
+h264 raw      7,953,621       no crash, 0 UBSan reports
+# src/av1.c, src/hevc.c, src/h264.c and the vendored writer are as in the release; the script itself was changed
+# afterwards (its output folder, and it now fails on any other report).
+# The same targets on 6.0.0's code, 60 s each: av1 raw and hevc raw crash (src/av1.c:308, src/hevc.c:276); the logs
+# are not in this folder.
