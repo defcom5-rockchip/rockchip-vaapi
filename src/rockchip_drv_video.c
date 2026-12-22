@@ -258,6 +258,7 @@ typedef struct {
     bool         have_pp_av1;
     GstAV1SequenceHeaderOBU av1_seq;
     bool         av1_seq_sent;
+    bool         av1_seq_ever;    /* MPP was handed a sequence header at least once */
     struct {
         bool        valid;        /* a frame is held back until the next one reveals its refresh_frame_flags */
         bool        forced;       /* already decoded once with refresh_frame_flags = 0 (client synced it early) */
@@ -3648,7 +3649,7 @@ static VAStatus av1_submit(RKContext *c, RKDriver *d, uint8_t mask, bool force_s
     if (dump) { FILE *df = fopen(dump, "ab"); if (df) { fwrite(buf, 1, n, df); fclose(df); } }
     VAStatus st = av1_put_take(c, d, buf, n, p->out_surface, p->out_gen, !hidden);
     buf = NULL;                                   /* owned by the submit queue now */
-    if (seq_new && st == VA_STATUS_SUCCESS) c->av1_seq_sent = true;
+    if (seq_new && st == VA_STATUS_SUCCESS) c->av1_seq_sent = c->av1_seq_ever = true;
     if (st == VA_STATUS_SUCCESS && !resub && hidden && mask && fh.frame_type == GST_AV1_KEY_FRAME) {
         /* A hidden KEY frame (libaom forward keyframes, Chromium 48delayed): show_existing of a KEY makes the decoder
            refresh every slot and reset — the stream only does that when it really shows it later.  For the client's
@@ -3827,7 +3828,7 @@ static VAStatus do_av1_decode_locked(RKContext *c, RKDriver *d) {
         VASurfaceID k = pp->ref_frame_map[0]; bool all = (k != VA_INVALID_SURFACE);
         for (int i = 1; i < 8 && all; i++) all = (pp->ref_frame_map[i] == k);
         RKSurface *ks = all ? surface_by_id(d, k) : NULL;
-        if (ks && ks->av1.valid && ks->av1.frame_type == 0 && ks->av1_mask != 0xff && c->av1_seq_sent) {
+        if (ks && ks->av1.valid && ks->av1.frame_type == 0 && ks->av1_mask != 0xff && c->av1_seq_ever) {
             int slot = -1;
             for (int i = 0; i < 8 && slot < 0; i++) if (c->av1_mslot[i] == k && c->av1_mslot_gen[i] == ks->gen) slot = i;
             if (slot < 0) {
