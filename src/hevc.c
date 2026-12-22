@@ -270,6 +270,10 @@ int hevc_write_pps(uint8_t *buf, size_t buf_size,
     bs_write(&bs, pp->pic_fields.bits.entropy_coding_sync_enabled_flag, 1);
     if (pp->pic_fields.bits.tiles_enabled_flag) {
         int nc = pp->num_tile_columns_minus1, nr = pp->num_tile_rows_minus1;
+        /* HEVC allows 20 columns and 22 rows; the client's arrays hold the sizes of all but the last */
+        if (nc > (int)(sizeof pp->column_width_minus1 / sizeof pp->column_width_minus1[0]) ||
+            nr > (int)(sizeof pp->row_height_minus1 / sizeof pp->row_height_minus1[0]))
+            return -1;
         bs_write_ue(&bs, (uint32_t)nc);
         bs_write_ue(&bs, (uint32_t)nr);
         bs_write(&bs, 0, 1);    /* uniform_spacing_flag = 0: emit explicit sizes from pp */
