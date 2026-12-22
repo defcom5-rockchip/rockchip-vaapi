@@ -2907,10 +2907,11 @@ static VAStatus do_h264_decode(RKContext *c, RKDriver *d)
     for (int i = 0; i < c->n_pending; i++) {
         RKBuffer *b = buffer_by_id(d, c->pending[i]);
         if (!b) continue;
-        if (b->type == VASliceParameterBufferType) { last_sp = (const VASliceParameterBufferH264 *)b->data; continue; }
+        if (b->type == VASliceParameterBufferType) { last_sp = b->size >= sizeof *last_sp ? (const VASliceParameterBufferH264 *)b->data : NULL; continue; }
         if (b->type != VASliceDataBufferType) continue;
         const uint8_t *nal = (const uint8_t *)b->data;
         size_t len = (size_t)b->size * b->num_elements;
+        if (!len) continue;
         if (!seen_first) {
             is_idr = ((nal[0] & 0x1F) == 5); seen_first = true;
             int id = h264_peek_pps_id(nal, len);
@@ -3224,7 +3225,7 @@ static VAStatus do_generic_decode(RKContext *c, RKDriver *d)
     for (int i = 0; i < c->n_pending; i++) {
         RKBuffer *b = buffer_by_id(d, c->pending[i]);
         if (!b) continue;
-        if (hevc && b->type == VASliceParameterBufferType) { hsp = (const VASliceParameterBufferHEVC *)b->data; continue; }
+        if (hevc && b->type == VASliceParameterBufferType) { hsp = b->size >= sizeof *hsp ? (const VASliceParameterBufferHEVC *)b->data : NULL; continue; }
         if (b->type != VASliceDataBufferType) continue;
         size_t blen = (size_t)b->size * b->num_elements;
         if (hevc) PKT_APPEND(hevc_sc, 4);
