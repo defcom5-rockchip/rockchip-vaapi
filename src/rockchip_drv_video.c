@@ -457,10 +457,11 @@ typedef struct {
        import of it, no priv_group), prime_fd a dup of it and hstride/vstride the client's layout, so every reader
        and writer of priv_buf works on the client's memory.  Set once at creation, never changed. */
     bool         imported;
-    /* The picture meant for this surface could not be put into it (an imported surface and a picture of the other
-       bit depth, see rk_copy_into_surface).  `decoded` is set all the same, so that nobody waits for it, and
-       vaSyncSurface reports a decoding error instead of success.  Cleared when the surface becomes a render target
-       again.  Under `lock`. */
+    /* The picture meant for this surface is not in it and never will be: it could not be put there (an imported
+       surface and a picture of the other bit depth, see rk_copy_into_surface; `decoded` is set all the same, so that
+       nobody waits for it), or its decoder was destroyed first (rk_DestroyContext; `decoded` stays clear and ctx_id
+       is 0, so nobody waits either).  vaSyncSurface reports a decoding error instead of success.  Cleared when the
+       surface becomes a render target again.  Under `lock`. */
     bool         decode_failed;
     int          imp_rows;       /* picture rows the client's buffer can take (its chroma plane may be shorter than vstride / 2) */
     size_t       imp_size;       /* usable bytes of the client's buffer */
@@ -1963,12 +1964,16 @@ static VAStatus rk_DestroyContext(VADriverContextP ctx, VAContextID id) {
         /* Context ids are slot numbers and the next decoder gets this one again.  A surface that outlives its decoder
            (a frame the client still shows) would then name the new decoder: a vaSyncSurface or an export of it
            counted as that decoder's client waiting on its pictures (pace_note_wait: AV1 start window and pacing off)
-           and DestroySurfaces took its out_lock.  A surface whose picture is finished needs no context any more, so
-           it lets go of the id; it reads and exports exactly as before.  One still waiting for a picture this
-           teardown dropped keeps the id, so that a sync on it goes on reporting the decode error.
+           and DestroySurfaces took its out_lock; one still waiting for a picture waited the whole timeout on a
+           decoder that never had it.  No surface needs this context any more, so each lets go of the id.  One whose
+           picture is finished reads and exports exactly as before; one whose picture this teardown dropped is
+           marked, so that a sync on it goes on reporting the decode error.
            The id is compared again here, under the surface's lock: the test above ran without it, and another
-           decoder may have taken the surface (BeginPicture) and finished a picture on it since. */
-        if (ws->ctx_id == id && ws->decoded) ws->ctx_id = 0;
+           decoder may have taken the surface (BeginPicture) since. */
+        if (ws->ctx_id == id) {
+            if (!ws->decoded) ws->decode_failed = true;
+            ws->ctx_id = 0;
+        }
         pthread_cond_broadcast(&ws->cond); pthread_mutex_unlock(&ws->lock);
     }
     pthread_mutex_unlock(&c->out_lock); pthread_mutex_unlock(&c->av1_lock);
@@ -4124,7 +4129,7 @@ static VAStatus rk_sync_wait(VADriverContextP ctx, VASurfaceID id) {
     RKSurface *s = surface_by_id(d, id);         /* looked up again, as rk_SyncSurface does after the wait */
     if (!s) return st;
     pthread_mutex_lock(&s->lock);
-    bool failed = s->decoded && s->decode_failed;
+    bool failed = s->decode_failed;
     pthread_mutex_unlock(&s->lock);
     if (failed) {
         LOG("SyncSurface: surface=0x%x holds no picture (it could not be written into this surface): decoding error", id);
@@ -4399,7 +4404,7 @@ static VAStatus vpp_surf_get(RKSurface *s, bool source, VppSurf *o) {
     o->fd = -1;
     pthread_mutex_lock(&s->lock);
     VAStatus st = (s->dying || !s->priv_buf) ? VA_STATUS_ERROR_INVALID_SURFACE
-                : (source && s->decoded && s->decode_failed) ? VA_STATUS_ERROR_DECODING_ERROR : VA_STATUS_SUCCESS;
+                : (source && s->decode_failed) ? VA_STATUS_ERROR_DECODING_ERROR : VA_STATUS_SUCCESS;
     bool   ten = surf_is_10bit(s);
     int    hs = s->hstride ? s->hstride : s->width, vs = s->vstride ? s->vstride : s->height;
     int    w = s->width, h = s->height, irows = s->imp_rows;
