@@ -2121,8 +2121,11 @@ static VAStatus rk_RenderPicture(VADriverContextP ctx,
     if (!c) return VA_STATUS_ERROR_INVALID_CONTEXT;
 
     const int max_pending = (int)(sizeof c->pending / sizeof c->pending[0]);
-    if (c->n_pending + n > max_pending) LOG("RenderPicture: %d buffers exceed the pending list (%d); the picture will be refused", c->n_pending + n, max_pending);
-    for (int i = 0; i < n && c->n_pending < max_pending; i++) {
+    if (n > max_pending - c->n_pending) {
+        LOG("RenderPicture: %d more buffers exceed the pending list (%d of %d taken): refused", n, c->n_pending, max_pending);
+        return VA_STATUS_ERROR_MAX_NUM_EXCEEDED;
+    }
+    for (int i = 0; i < n; i++) {
         c->pending[c->n_pending++] = buffers[i];
         /* Snapshot VAPictureParameterBufferH264 immediately */
         RKBuffer *b = buffer_by_id(d, buffers[i]);
