@@ -342,7 +342,7 @@ At 3840x2160 the blit takes about 3.8 ms on one RGA3 core and removes about
 against the CPU repack before it is trusted: a librga or kernel that does not pass the RGA3 10-bit mode on (Rockchip's
 prebuilt librga 1.10.3, for one) makes the RGA write packed 10-bit, and the driver then repacks on the CPU and says so in
 the `RK_VAAPI_LOG` log (KI-28). 10-bit widths that are not a multiple of 4, and odd heights, stay on the CPU: the
-kernel's RGA3 driver logs an alignment error for each such picture. The 8-bit NV12 copy stays on the CPU by default (as in 2.1.5); `RKVA_RGA_COPY=1` enables it, `RKVA_RGA_COPY=0` turns every RGA copy off for A/B tests.
+kernel's RGA3 driver logs an alignment error for each such picture. The 8-bit NV12 copy stays on the CPU by default (as in 2.1.5); `RKVA_RGA_COPY=1` enables it for pictures of even width and height, `RKVA_RGA_COPY=0` turns every RGA copy off for A/B tests.
 Since 3.5.0 a client that takes a new handle for each picture (Firefox, mpv `hwdec=vaapi` with `--vo=gpu` or
 `gpu-next`) gets 8-bit frames without any copy: the driver exports MPP's own buffer when its stride is 64-aligned and
 keeps it until the surface is reused (`RKVA_ZERO_COPY=0` turns this off). Chromium, vaapi-copy and ffmpeg's download
