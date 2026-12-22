@@ -5,6 +5,13 @@ co-processor graphics boards (from 1986), after which releases 3.0.0 to 4.5.0 ar
 Number Nine's Imagine 128). The bowl is woven in the
 Plaid tartan.
 
+## Release ticket (7.0.0 "Ticket to Ride")
+
+`ticket-to-ride.svg` and `ticket-to-ride-1600.png` / `-800.png` are the picture on the 7.0.0 release page: a cinema
+ticket in the Plaid tartan with the release's name, after the Ticket to Ride (T2R) chip of Number Nine's Revolution 3D
+card. They are 2:1 minus a little (1600×780) with a transparent background, and fall under the same terms as the logo
+(see Licence below). Typefaces, outlined in the artwork: Cooper Black, Stencil, Orator and OCR-A.
+
 ## Files
 | File | Use |
 |---|---|
@@ -39,7 +46,8 @@ Wordmark: Big Shoulders Display ExtraBold. Tagline: Instrument Sans Regular. Bot
 which permits their use in logos; no font files are distributed here.
 
 ## Licence
-The Number Nine logo files in docs/branding/ (SVG and PNG) are © 2026 defcom5-rockchip, all rights reserved. They may
+The Number Nine logo files and the release ticket in docs/branding/ (SVG and PNG) are © 2026 defcom5-rockchip, all
+rights reserved. They may
 be used to refer to this project — for example in articles, reviews, package listings or link previews. Scaling,
 converting between SVG and PNG and placing them on any background are fine; changes to the artwork, colours or
 proportions are modifications. Copies of this repository (forks, mirrors, source archives, packages) may include these

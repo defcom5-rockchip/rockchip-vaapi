@@ -16,7 +16,7 @@ applications such as Firefox.
 
 **Original author:** Eduardo García-Mádico Portabella — EGP Sistemas (woodyst@gmail.com)
 **Fork maintainer:** defcom5-rockchip, with Claude (Anthropic) as co-engineer — see [AI-assisted development](#ai-assisted-development)
-**License:** LGPL-2.1-or-later (the logo in docs/branding/ excepted)
+**License:** LGPL-2.1-or-later (the artwork in docs/branding/ excepted)
 
 ---
 
@@ -137,7 +137,8 @@ Releases are named after Number Nine's graphics cards, first its Pepper boards, 
 "Pepper SGT", after the board of that name (1987: a TMS34010 beside an Intel 82786, 1–4 MB, ISA); 4.0.0 and 4.5.0 were
 "Pepper Pro", after the series that followed it (Pepper Pro 1024, 1280 and 1600, 1988–1990, TMS34010; the 1024 shipped
 with 1.5–2 MB in ISA and MCA versions). 5.0.0, 5.5.0 and 6.0.0 are "Imagine 128", after Number Nine's card of 1994, generally
-called the first 128-bit graphics card. The name is a tribute; this project is not affiliated with or endorsed by Number Nine or
+called the first 128-bit graphics card. 7.0.0 is "Ticket to Ride", after the 128-bit graphics chip (T2R) of Number Nine's
+Revolution 3D card of 1997. The name is a tribute; this project is not affiliated with or endorsed by Number Nine or
 the successors to its assets.
 
 ## Dependencies
@@ -295,8 +296,8 @@ above belongs to Eduardo García-Mádico Portabella; it does not cover these for
 
 **LGPL-2.1-or-later** — see [LICENSE](LICENSE). Per-file copyright is recorded in
 [debian/copyright](debian/copyright); the driver sources carry SPDX identifiers.
-The Number Nine logo in [docs/branding/](docs/branding/) is not under the LGPL. It is © 2026 defcom5-rockchip, all
-rights reserved; it may be used unmodified to refer to this project (details in its README).
+The Number Nine logo and the release ticket in [docs/branding/](docs/branding/) are not under the LGPL. They are
+© 2026 defcom5-rockchip, all rights reserved; they may be used unmodified to refer to this project (details in its README).
 
 This is a fork, and the lineage matters:
 
