@@ -26,7 +26,7 @@ for t in av1 hevc h264; do
     log="$OUT/${t}_$m.log"
     if "$OUT/${t}_$m" -max_total_time="$SECS" -max_len=4096 -artifact_prefix="$OUT/crash_${t}_${m}_" "$OUT/corpus_${t}_$m" >"$log" 2>&1
     then n=$(grep -c 'runtime error' "$log" || true); k=0
-         [ $m = valid ] || k=$(grep -c 'hevc\.c.*signed integer overflow' "$log" || true)
+         [ $m = valid ] || k=$(grep -c 'src/hevc\.c:[0-9:]* runtime error: signed integer overflow' "$log" || true)
          echo "$t $m: no crash, $n UBSan reports ($k known)"; [ "$n" = "$k" ] || rc=1
     else echo "$t $m: CRASH, see $log"; rc=1; fi
   done
