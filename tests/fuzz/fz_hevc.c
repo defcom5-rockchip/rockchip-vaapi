@@ -18,8 +18,8 @@ int LLVMFuzzerTestOneInput(const uint8_t *data,size_t size){
   pp->pps_beta_offset_div2%=7; pp->pps_tc_offset_div2%=7; pp->num_short_term_ref_pic_sets%=65; pp->num_long_term_ref_pic_sps%=33; pp->num_ref_idx_l0_default_active_minus1%=15; pp->num_ref_idx_l1_default_active_minus1%=15;
   pp->CurrPic.pic_order_cnt/=2; for(int i=0;i<15;i++) pp->ReferenceFrames[i].pic_order_cnt/=2;
 #endif
-  uint8_t *b=malloc(4096); size_t cap=(c[0]&1)?c[1]*8:4096; uint8_t *o=malloc(cap?cap:1);
-  hevc_write_vps(o,cap,pp,c[2]&1); hevc_write_sps(o,cap,pp,c[2]&1); hevc_write_pps(o,cap,pp,c[2]>>2,(c[3]&2)?iq:NULL); free(o); free(b);
+  size_t cap=(c[0]&1)?c[1]*8:4096; uint8_t *o=malloc(cap?cap:1);
+  hevc_write_vps(o,cap,pp,c[2]&1); hevc_write_sps(o,cap,pp,c[2]&1); hevc_write_pps(o,cap,pp,c[2]>>2,(c[3]&2)?iq:NULL); free(o);
   size_t left=P<N?N-P:0; uint8_t *nal=malloc(left?left:1); memcpy(nal,D+(P<N?P:0),left);
   hevc_peek_pps_id(nal,left);
   uint32_t off = left ? 1 + (((uint32_t)c[0]<<8|c[1]) % (left+2)) : c[1]; size_t oc=left+1024, ds=0; o=malloc(oc);
