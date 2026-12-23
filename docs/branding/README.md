@@ -2,11 +2,11 @@
 
 The mark is a 9 whose tail is a red chili pepper. The 9 is for Number Nine, and the pepper for Number Nine's "Pepper"
 co-processor graphics boards (from 1986), after which releases 3.0.0 to 4.5.0 are named (5.0.0 to 6.0.0 are named
-after Number Nine's Imagine 128, 7.0.0 after its Ticket to Ride chip). The bowl is woven in the Plaid tartan.
+after Number Nine's Imagine 128, 7.0.0 and 7.5.0 after its Ticket to Ride chip). The bowl is woven in the Plaid tartan.
 
-## Release ticket (7.0.0 "Ticket to Ride")
+## Release ticket ("Ticket to Ride", 7.0.0 and 7.5.0)
 
-`ticket-to-ride.svg` and `ticket-to-ride-1600.png` / `-800.png` are the picture on the 7.0.0 release page: a cinema
+`ticket-to-ride.svg` and `ticket-to-ride-1600.png` / `-800.png` are the picture at the top of the README and on the release page: a cinema
 ticket in the Plaid tartan with the release's name, after the Ticket to Ride (T2R) chip of Number Nine's Revolution 3D
 card of 1997. They are 1600×780, a little under 2:1, with a transparent background, and fall under the same terms as
 the logo (see Licence below; typefaces: see below). The copyright claimed is in the drawing. No rights are claimed in
@@ -16,12 +16,12 @@ is for; neither Number Nine's successors nor Rockchip had a part in it.
 ## Files
 | File | Use |
 |---|---|
-| `number-nine-lockup.svg` / `-dark.svg` | README and release-page header (mark + wordmark + tagline), light / dark backgrounds |
+| `number-nine-lockup.svg` / `-dark.svg` | header (mark + wordmark + tagline), light / dark backgrounds; the README's up to 7.0.0 |
 | `number-nine-lockup-notagline.svg` / `-dark.svg` | header where the tagline doesn't fit |
 | `number-nine-mark.svg` | the mark alone, large (≥ 128 px): plaid bowl |
 | `number-nine-mark-navy.svg` / `-peach.svg` | the mark at small sizes (≤ 64 px) on light / dark backgrounds |
 | `number-nine-*.png` | pre-rendered: lockups 800 and 2000 px wide; mark 512 / 256 (plaid), 128 / 64 / 32 (navy, peach) |
-| `ticket-to-ride.svg`, `ticket-to-ride-1600.png` / `-800.png` | the 7.0.0 release ticket (above) |
+| `ticket-to-ride.svg`, `ticket-to-ride-1600.png` / `-800.png` | the release ticket (above), with 7.5.0 on its stub; 7.0.0's is in the `v7.0.0` tag |
 
 The mark is taller than wide (about 5:7, the pepper tail hangs below the 9), so the mark PNGs are named by width:
 `-512` is 512×717. For a square icon, centre it on a square canvas. GitHub's social preview is not read from the

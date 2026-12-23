@@ -1,8 +1,5 @@
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/branding/number-nine-lockup-dark.svg">
-    <img src="docs/branding/number-nine-lockup.svg" alt="Number Nine" width="560">
-  </picture>
+  <img src="docs/branding/ticket-to-ride.svg" alt="Number Nine presents Ticket to Ride: T2R, Rockchip. Admit one, 7.5.0" width="640">
 </p>
 
 # rockchip-vaapi
