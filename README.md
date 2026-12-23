@@ -1,11 +1,12 @@
 <p align="center">
-  <img src="docs/branding/ticket-to-ride.svg" alt="Number Nine presents Ticket to Ride: T2R, Rockchip. Admit one, 7.5.0" width="640">
+  <img src="docs/branding/ticket-to-ride.svg" alt="Release ticket: Number Nine presents Ticket to Ride. T2R, Rockchip. rockchip-vaapi 7.5.0, hardware video decode. Admit one, 7.5.0" width="640">
 </p>
 
 # rockchip-vaapi
 
 *Number Nine* is this project's name, a tribute to the 1980s graphics-card maker; not affiliated with or endorsed by
-Number Nine, the successors to its assets, or Rockchip.
+Number Nine, the successors to its assets, or Rockchip. "Ticket to Ride", on the ticket above, is the name of releases
+7.0.0 and 7.5.0, after Number Nine's T2R graphics chip (see the end of the AV1 section).
 
 VA-API driver for Rockchip RK3588 / RK3588S (RK3576 untested) that bridges **libva** to
 **librockchip-mpp** (MPP), enabling hardware-accelerated video decode in
@@ -55,9 +56,11 @@ Key features:
   below the driver's copy), a VP9 Profile 2 clip at 1434x806 no longer ends FFmpeg with a segmentation fault, AV1 with
   order hints off decodes and the polling `vaSyncSurface` works again: the fixes from a review of the buffer lifetimes,
   the picture copies and the header code (v7.0.0 "Ticket to Ride", KI-29 to KI-31)
-- A copied picture waits until the compositor has finished reading the buffer it goes into, so 10-bit video through
-  mpv's `--vo=dmabuf-wayland` no longer shows two frames at once under KDE Plasma (v7.5.0 "Ticket to Ride", KI-34;
-  measured from the scan-out buffer and watched, with Mesa's Panthor driver; GNOME and Arm's Mali driver not measured)
+- Each 10-bit picture, and each 8-bit one that is not zero-copy, is copied from the decoder's buffer into the buffer
+  the player shows; that copy now waits, 40 ms at most, until the compositor's GPU has finished reading the buffer, so
+  10-bit video through mpv's `--vo=dmabuf-wayland` no longer shows two frames at once under KDE Plasma (v7.5.0 "Ticket
+  to Ride", KI-34; measured from the picture on screen and watched on an Orange Pi 5 Plus with Mesa's Panthor driver;
+  GNOME, Arm's Mali driver and GStreamer not measured)
 - Compatible with Firefox 128+ (VA-API PDM path, RDD process)
 - Implements the full VA-API 1.20 vtable (`__vaDriverInit_1_20`)
 
@@ -65,14 +68,14 @@ Key features:
 
 | SoC | Board (tested) |
 |-----|---------------|
-| RK3588 | Orange Pi 5 Plus (7.5.0: tested on a Plaid Pi Plus 9.0 test image; 6.0.0 and 7.0.0 on a Plaid Pi Plus 8.5 test image, 8.5 with one more Ethernet fix; 5.5.0 on a Plaid Pi Plus 8.0 test image, 5.0.0 on Plaid Pi Plus 7.5, 4.5.0 on 7.0, Mesa Panthor; earlier releases: a forum tester, Armbian vendor kernel); Rock 5B (should work) |
+| RK3588 | Orange Pi 5 Plus (7.5.0: tested on an unreleased Plaid Pi Plus 9.0 test image; 6.0.0 and 7.0.0 on a Plaid Pi Plus 8.5 test image, 8.5 with one more Ethernet fix; 5.5.0 on a Plaid Pi Plus 8.0 test image, 5.0.0 on Plaid Pi Plus 7.5, 4.5.0 on 7.0, Mesa Panthor; earlier releases: a forum tester, Armbian vendor kernel); Rock 5B (should work) |
 | RK3588S | Orange Pi 5B (tested up to 4.0.0, every number in this README outside the 4.5.0, 5.0.0, 5.5.0, 6.0.0, 7.0.0 and 7.5.0 checks; 4.5.0, 5.0.0, 5.5.0, 6.0.0, 7.0.0 and 7.5.0 have not run on the 5B or with Arm's Mali driver); Orange Pi 5, Rock 5A / 5C (should work) |
 | RK3576 | Untested (its decoder has AV1, but this driver's AV1 path has only run on RK3588) |
 | RK356x | Untested; no AV1 decoder |
 
 Kernel: a Rockchip vendor (BSP) kernel with MPP — `/dev/mpp_service` must exist. Tested on Armbian's vendor branch
 (6.1.189-vendor-rk35xx; 4.5.0, 5.0.0, 5.5.0, 6.0.0, 7.0.0 and 7.5.0 on 6.1.191-vendor-rk35xx, 5.0.0 with a `vgem` module built from that
-kernel's source, 5.5.0 with a Plaid Pi Plus 8.0 test image's kernel (8.0's with one Ethernet fix, which has `vgem` and loads it at boot), 6.0.0 and 7.0.0 with a Plaid Pi Plus 8.5 test image's (8.5's with one more Ethernet fix), 7.5.0 with a Plaid Pi Plus 9.0 test image's, which has `vgem` and loads it at boot); earlier releases
+kernel's source, 5.5.0 with a Plaid Pi Plus 8.0 test image's kernel (8.0's with one Ethernet fix, which has `vgem` and loads it at boot), 6.0.0 and 7.0.0 with a Plaid Pi Plus 8.5 test image's (8.5's with one more Ethernet fix), 7.5.0 with an unreleased Plaid Pi Plus 9.0 test image's, which has `vgem` and loads it at boot); earlier releases
 also on ubuntu-rockchip 6.1.0-1027. Mainline kernels (Armbian current/edge)
 decode through V4L2 and have no MPP; this driver does not apply there.
 
@@ -242,9 +245,11 @@ read the buffer-lifetime and picture-copy code, Claude wrote the fixes and two m
 header range checks and their fuzz targets were written by Claude in separate work, Claude ran the board tests, four review
 agents checked the code, the claims, the package and the public text, and two more checked the fixes that followed
 (one of them found a fault in one of those fixes, which was fixed before the release). Nobody watched 7.0.0's pictures before the
-release: they were compared with the software decoders and with 6.0.0 frame by frame. For 7.5.0 Claude found the cause
-and wrote the fix, eight review agents checked it in four rounds, Claude ran the board tests, defcom5-rockchip watched
-the result on the board's screen, and four review agents checked the release. The tests:
+release: they were compared with the software decoders and with 6.0.0 frame by frame. For 7.5.0 defcom5-rockchip saw
+the flicker on the board's screen, Claude found the cause and wrote the fix, eight review agents checked it in four
+rounds, Claude ran the board tests, defcom5-rockchip watched the result on the board's screen, and four review agents
+checked the release; their findings, in the text and the evidence tools, were taken in before the release. The tests,
+over the releases:
 the Fluster conformance suites and the release measurements on the Orange Pi 5B (RK3588S, Arm's
 Mali driver, libmali g24p0); the players (Firefox, Chromium, Chrome, mpv) on the 5B and, since
 the Plaid Pi 6.5 image, on the Orange Pi 5 Plus (RK3588) with Mesa Panthor. Each release's
@@ -301,9 +306,9 @@ This fork (`defcom5-rockchip/rockchip-vaapi`) builds on the base driver above, a
   written by Claude (Fable 5.2); the review that found them and the board runs were Claude's too, and
   defcom5-rockchip decided what shipped. Board runs on the Orange Pi 5 Plus in `evidence/2026-12-22-ticket-to-ride/`.
 - **The copy waits for the compositor (v7.5.0 "Ticket to Ride")** — the decode copy into a surface's own buffer waits,
-  40 ms at most, for the GPU jobs still reading it (KI-34); written by Claude (Opus 5.5), found and measured with a meter
-  that reads the frame numbers off the buffer on screen (in the evidence folder), checked by eight Claude review agents
-  in four rounds and watched by defcom5-rockchip on the board. Board runs on the Orange Pi 5 Plus in
+  40 ms at most, for the GPU jobs still reading it (KI-34); the flicker seen by defcom5-rockchip, the fix written by
+  Claude (Opus 5.5) and measured with a meter that reads the frame numbers off the buffer on screen (in the evidence
+  folder), checked by eight Claude review agents in four rounds and watched by defcom5-rockchip on the board. Board runs on the Orange Pi 5 Plus in
   `evidence/2026-12-23-wait-for-readers/`.
 
 These fork additions were developed with the assistance of **Claude (Opus 5.5, Fable 5.2, Fable 5.1, Fable 5 and Opus 5)**.
@@ -394,9 +399,9 @@ controller wait for the picture on their side (`RKVA_FENCE`, on wherever a `vgem
 4.5.0's picture path). Only AV1 pictures and only buffers the client holds are fenced, and only while the decoder's
 output thread runs (`RKVA_SYNC_POLL=1` turns the fence off); clients that wait on their pictures (Firefox, mpv, FFmpeg)
 and the other codecs keep the 4.5.0 path, except that a picture whose surface was destroyed in flight is dropped (see
-the 5.0.0 changelog). 5.0.0 also gave the RGA copies an in-fence for the GPU's read fences on their destination; it never
+the 5.0.0 changelog) and, from 7.5.0, the copy into a surface's own buffer waits for the compositor (KI-34). 5.0.0 also gave the RGA copies an in-fence for the GPU's read fences on their destination; it never
 held a copy back, because the BSP kernel's RGA driver honours an in-fence only for asynchronous jobs and these blits
-are synchronous (found in 7.5.0, where the copy into a surface's own buffer waits for its readers instead, KI-34).
+are synchronous (found in 7.5.0).
 
 ### Environment switches
 

@@ -1,32 +1,38 @@
 rockchip-vaapi (7.5.0-1) resolute; urgency=medium
 
-  * Release 7.5.0 Number Nine "Ticket to Ride": one fix, for pictures
-    that showed two frames at once on Wayland. No new feature.
+  * Release 7.5.0 Number Nine "Ticket to Ride": one fix, for 10-bit
+    pictures that showed two frames at once in mpv's dmabuf-wayland
+    output under KDE Plasma. No new feature.
   * A copied picture no longer mixes two frames on screen (KI-34). The
     decode copy into a surface's buffer did not wait for the
     compositor, whose GPU could still be reading the previous picture
     from that buffer. With mpv --vo=dmabuf-wayland under KDE Plasma a
     10-bit 4K60 picture showed the older frame at the top left and the
     newer one on the right side and at the bottom, where things moved.
-    The copy now waits for the buffer's readers first, at most 40 ms
-    per picture, then writes anyway and logs it. It covers every codec
-    and bit depth that is copied (10-bit always, 8-bit when not
-    zero-copy).
-  * What it means for clients: with a slow compositor, vaEndPicture and
-    vaSyncSurface can be delayed by up to 40 ms per picture. Imported
-    surfaces and surfaces exported before their first decode (Chromium,
-    GStreamer) keep the 7.0.0 behaviour. Shown with Mesa's Panthor
+    The copy now waits until the GPU has finished reading the buffer,
+    at most 40 ms per picture, then writes anyway (logged with
+    RK_VAAPI_LOG). It covers every codec and bit depth that is copied
+    (10-bit always, 8-bit when not zero-copy).
+  * What it means for clients: with a slow compositor, calls that wait
+    for a picture or for the decoder (vaEndPicture, vaSyncSurface,
+    vaExportSurfaceHandle, vaDestroySurfaces) can be held up, by more
+    than 40 ms in one call when several pictures queue behind it.
+    Imported surfaces, which already waited, and surfaces exported
+    before their first decode keep the 7.0.0 behaviour: Chromium does
+    that, and GStreamer is expected to (not run), so GStreamer's
+    Wayland output may still show the fault. Shown with Mesa's Panthor
     driver under KDE Plasma; Arm's Mali driver and GNOME are not
     measured.
   * Measured on an Orange Pi 5 Plus with clips that show their frame
-    number in nine places, read from the scan-out buffer: with mpv
-    --vo=dmabuf-wayland, 7.0.0 mixed two frames in 24-40 % of the
+    number in nine places, read from the picture on screen: with mpv
+    --vo=dmabuf-wayland, 7.0.0 mixed two frames in 24-41 % of the
     samples on 10-bit VP9, 18.5 % on 10-bit HEVC and 0.7 % on 10-bit
-    AV1; 7.5.0 in none. Watched on the board's screen: no flicker. The
-    decoded pictures are 7.0.0's: every frame of 18 of 19 test clips
-    (the nineteenth differs between any two runs of either driver,
-    KI-29) and every vector of six Fluster suites. Runs in
-    evidence/2026-12-23-wait-for-readers/.
+    AV1; 7.5.0 in none. Watched by the maintainer (the fix's build, an
+    81-minute 10-bit VP9 film): no flicker. Decoded pictures did not
+    change: 14 of the 15 test clips that decode are identical to
+    7.0.0's frame for frame (the fifteenth varies from run to run with
+    either driver, KI-29), and six Fluster suites give 7.0.0's result
+    for every vector. Runs in evidence/2026-12-23-wait-for-readers/.
   * 5.0.0's entry says the RGA copies wait for every fence on their
     destination. They never did: the BSP kernel's RGA driver honours an
     in-fence only for asynchronous jobs, and these blits are

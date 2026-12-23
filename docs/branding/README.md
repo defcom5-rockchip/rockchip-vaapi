@@ -16,7 +16,7 @@ is for; neither Number Nine's successors nor Rockchip had a part in it.
 ## Files
 | File | Use |
 |---|---|
-| `number-nine-lockup.svg` / `-dark.svg` | header (mark + wordmark + tagline), light / dark backgrounds; the README's up to 7.0.0 |
+| `number-nine-lockup.svg` / `-dark.svg` | header (mark + wordmark + tagline), light / dark backgrounds; the README's header up to 7.0.0 |
 | `number-nine-lockup-notagline.svg` / `-dark.svg` | header where the tagline doesn't fit |
 | `number-nine-mark.svg` | the mark alone, large (≥ 128 px): plaid bowl |
 | `number-nine-mark-navy.svg` / `-peach.svg` | the mark at small sizes (≤ 64 px) on light / dark backgrounds |
