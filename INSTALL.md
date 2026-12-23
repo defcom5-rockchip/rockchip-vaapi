@@ -60,13 +60,13 @@ and FFmpeg wait for their pictures and do not need it. `RKVA_FENCE=off` turns th
 ## Option A: Install from Debian package (recommended)
 
 ```bash
-sudo apt install ./rockchip-vaapi_7.0.0-1_arm64.deb
+sudo apt install ./rockchip-vaapi_7.5.0-1_arm64.deb
 ```
 
-**Upgrading from 3.x, 4.0.0, 4.5.0, 5.0.0, 5.5.0 or 6.0.0:** the same command. If an image holds the package (`apt-mark showhold` lists it), add
+**Upgrading from 3.x, 4.0.0, 4.5.0, 5.0.0, 5.5.0, 6.0.0 or 7.0.0:** the same command. If an image holds the package (`apt-mark showhold` lists it), add
 `--allow-change-held-packages`. Your environment answer (below) carries over; `sudo dpkg-reconfigure rockchip-vaapi`
 changes it. From 4.5.0 or older, also load `vgem` (above): the write fence needs it since 5.0.0. Browsers and players
-that are running keep the old driver until they are restarted. From 5.5.0 or 6.0.0 nothing else changes in the installation;
+that are running keep the old driver until they are restarted. From 5.5.0, 6.0.0 or 7.0.0 nothing else changes in the installation;
 from 5.0.0 the same files and environment, your `vgem` setup stays, and `RKVA_VPP` (5.5.0) is the one new setting (README).
 
 **Chrome and Chromium 160 and newer** decode in hardware only with 5.5.0 or later (KNOWN-ISSUES KI-25): install it
@@ -82,7 +82,7 @@ early-synced AV1 picture is decoded twice and Firefox cannot keep up, KNOWN-ISSU
 Chrome/Chromium (KI-15). The minimum is `1.5.0+git20260805.a8b19653+ds-0ubuntu1~rk1+pd32` (patches in its source
 package); `+pd33` and later also fix the VP9 reset storm (KI-10). `+pd35` (which also applies AV1 film grain) is published for Ubuntu 24.04 and 26.04 at
 https://github.com/defcom5-rockchip/mpp/releases/tag/pd35, and `+pd36` (2026-12-09, Ubuntu 26.04 only; the AV1
-decoder idles less in heavy 4K60 scenes), which 5.5.0, 6.0.0 and 7.0.0 were built and tested with, at
+decoder idles less in heavy 4K60 scenes), which 5.5.0, 6.0.0, 7.0.0 and 7.5.0 were built and tested with, at
 https://github.com/defcom5-rockchip/mpp/releases/tag/pd36:
 `sudo apt install ./librockchip-mpp1_…_arm64.deb` (the release notes give the exact file name for each Ubuntu release
 and how to go back). The package's `Recommends` only hints at this; the proof that the patched
@@ -147,7 +147,7 @@ make
 On a release without a `librga-dev` package (Ubuntu 26.04 "resolute" at the time of writing): unpack the headers from the
 librga source, write a `librga.pc` whose `Cflags` points at them and whose `Libs` is `-l:librga.so.2` (or pass
 `RGA_CFLAGS=… RGA_LIBS=-l:librga.so.2` to make), and build the package with `dpkg-buildpackage -d`; the 4.0.0, 4.5.0,
-5.0.0, 5.5.0, 6.0.0 and 7.0.0 .debs were built that way, with the same linkage a `librga-dev` build gives.
+5.0.0, 5.5.0, 6.0.0, 7.0.0 and 7.5.0 .debs were built that way, with the same linkage a `librga-dev` build gives.
 
 Expected output: `rockchip_drv_video.so` in the project root. Without `librga-dev` the
 build stops with a message; `make RGA=no` builds without the RGA paths (10-bit is then
@@ -173,7 +173,7 @@ sudo install -m 755 rockchip_drv_video.so /your/path/rockchip_drv_video.so
 tar --exclude='rockchip-vaapi/debian' \
     --exclude='rockchip-vaapi/*.so' \
     --exclude='rockchip-vaapi/src/*.o' \
-    -czf rockchip-vaapi_7.0.0.orig.tar.gz rockchip-vaapi/
+    -czf rockchip-vaapi_7.5.0.orig.tar.gz rockchip-vaapi/
 
 # Build binary package (add -d on a release without librga-dev, see Option B)
 cd rockchip-vaapi

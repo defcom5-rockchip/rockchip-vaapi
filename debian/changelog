@@ -1,3 +1,26 @@
+rockchip-vaapi (7.5.0-1) resolute; urgency=medium
+
+  * Release 7.5.0 Number Nine "Ticket to Ride": one fix, for pictures
+    that showed two frames at once on Wayland. No new feature.
+  * A copied picture no longer mixes two frames on screen (KI-34). The
+    decode copy into a surface's buffer did not wait for the
+    compositor, whose GPU could still be reading the previous picture
+    from that buffer. With mpv --vo=dmabuf-wayland under KDE Plasma a
+    10-bit 4K60 picture showed the older frame at the top left and the
+    newer one on the right side and at the bottom, where things moved.
+    The copy now waits for the buffer's readers first, at most 40 ms
+    per picture, then writes anyway and logs it. It covers every codec
+    and bit depth that is copied (10-bit always, 8-bit when not
+    zero-copy).
+  * What it means for clients: with a slow compositor, vaEndPicture and
+    vaSyncSurface can be delayed by up to 40 ms per picture. Imported
+    surfaces and surfaces exported before their first decode (Chromium,
+    GStreamer) keep the 7.0.0 behaviour. Shown with Mesa's Panthor
+    driver under KDE Plasma; Arm's Mali driver and GNOME are not
+    measured.
+
+ -- defcom5-rockchip <286489597+defcom5-rockchip@users.noreply.github.com>  Wed, 23 Dec 2026 17:42:39 +0000
+
 rockchip-vaapi (7.0.0-1) resolute; urgency=medium
 
   * Release 7.0.0 Number Nine "Ticket to Ride": a review of the driver's
