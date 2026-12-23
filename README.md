@@ -383,8 +383,10 @@ buffer the picture will land in and signals it when the copy is done, so the GPU
 controller wait for the picture on their side (`RKVA_FENCE`, on wherever a `vgem` render node exists; `off` restores
 4.5.0's picture path). Only AV1 pictures and only buffers the client holds are fenced, and only while the decoder's
 output thread runs (`RKVA_SYNC_POLL=1` turns the fence off); clients that wait on their pictures (Firefox, mpv, FFmpeg)
-and the other codecs keep the 4.5.0 path, except that RGA copies now wait for the GPU's read fences on their
-destination and a picture whose surface was destroyed in flight is dropped (see the 5.0.0 changelog).
+and the other codecs keep the 4.5.0 path, except that a picture whose surface was destroyed in flight is dropped (see
+the 5.0.0 changelog). 5.0.0 also gave the RGA copies an in-fence for the GPU's read fences on their destination; it never
+held a copy back, because the BSP kernel's RGA driver honours an in-fence only for asynchronous jobs and these blits
+are synchronous (found in 7.5.0, where the copy into a surface's own buffer waits for its readers instead, KI-34).
 
 ### Environment switches
 
