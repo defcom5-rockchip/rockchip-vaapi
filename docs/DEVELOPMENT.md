@@ -710,7 +710,8 @@ fence to the buffer the picture lands in (`p->out_surface`: the display surface 
 otherwise), for every surface whose buffer the client holds (`imported` or `pre_exported`); `assign_mpp_frame` signals it
 after the copy, if it is still the fence of that picture. Rules worth knowing before touching it: vgem attaches a WRITE
 fence only while nothing is pending on the buffer (-EBUSY otherwise), so a fenced copy must not wait on the buffer
-(`DMA_BUF_IOCTL_SYNC START` or an RGA in-fence would wait on our own fence); on -EBUSY (GPU jobs still reading the
+(`DMA_BUF_IOCTL_SYNC START` would wait on our own fence, and so would an RGA in-fence on a kernel that honoured one for
+synchronous jobs); on -EBUSY (GPU jobs still reading the
 buffer's previous picture) `fence_attach_sf` snapshots those readers (`DMA_BUF_IOCTL_EXPORT_SYNC_FILE`), attaches the
 vgem fence as a READ fence (allowed while only readers are pending), and exports everything and imports it back as
 WRITE fences (`DMA_BUF_IOCTL_IMPORT_SYNC_FILE`), and that picture's copy waits on the snapshot only (`RKSurface.vg_snap1`,
@@ -737,7 +738,23 @@ is re-targeted during its bounded wait releases the decoder's fences instead of 
 `fence_on` is set just after the output thread starts (harmless: no fence exists before CreateContext returns); a failed
 vgem re-open is retried every picture without a log line; a recycled surface slot restarts its generation at 0, so a
 dead surface's picture still in flight could match it; the RGA in-fence could be waited on in userspace (a bounded poll,
-then no in-fence), which would also settle who closes it. Evidence: `evidence/2026-12-03-write-fence/`.
+then no in-fence), which would also settle who closes it (7.5.0 does this for the copy into a surface's own buffer,
+below). Evidence: `evidence/2026-12-03-write-fence/`.
+
+**The copy waits for its buffer's readers (7.5.0, KI-34).** Outside the fence path a client can still be reading a
+surface's own buffer when the next picture is copied into it: a Wayland compositor gets its buffer back before its GPU's
+last read has run, under the read fence Mesa puts on the dma-buf. Before the copy into an own surface that is neither
+`imported` nor `pre_exported`, `assign_mpp_frame` polls the buffer for `POLLOUT` (every fence, read and write) through
+`dmabuf_idle_wait`: once with 0 ms, then for at most `COPY_READER_MS` (40 ms). During the wait the output thread counts
+as one of the surface's waiters, so a `vaDestroySurfaces` from another decoder waits for it; afterwards the generation
+and `dying` are checked again and an outdated picture is dropped. Past the bound it copies anyway and logs it
+(rate-limited). The RGA gets no in-fence in this case (`own_wait` sets `no_infence`): the BSP kernel's RGA driver
+honours an in-fence only for `RGA_BLIT_ASYNC` jobs (`rga_request_submit` in `rga3/rga_job.c`), and librga's blits here
+are synchronous, so the in-fence the other RGA copies still pass has never held one back. `out_lock` is held across the
+wait, so one `vaEndPicture` or `vaSyncSurface` can sit behind several such waits. Left open: `pre_exported` surfaces
+(Chromium; there the wait could queue behind the driver's own AV1 write fence while Chromium holds its VA lock),
+`surface_zc_materialize`, and an `EINTR` that ends a wait early (logged as busy). Evidence:
+`evidence/2026-12-23-wait-for-readers/`.
 
 ## Firefox process model
 
