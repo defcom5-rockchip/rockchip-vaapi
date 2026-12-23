@@ -28,12 +28,12 @@ rockchip-vaapi (7.5.0-1) resolute; urgency=medium
     --vo=dmabuf-wayland, 7.0.0 mixed two frames in 24-40 % of the
     samples on 10-bit VP9 (41 % with the CPU repack), 18.5 % on 10-bit
     HEVC and 0.7 % on 10-bit AV1; 7.5.0 in none. Watched by the
-    maintainer (the fix's build, an 81-minute 10-bit VP9 file): no
-    flicker. Decoded pictures did not change: 14 of the 15 test clips
-    that decode are identical to 7.0.0's frame for frame (the fifteenth
-    varies from run to run with either driver, KI-29), and six Fluster
-    suites give 7.0.0's result for every vector. Runs in
-    evidence/2026-12-23-wait-for-readers/.
+    maintainer (the fix's build and 7.5.0's driver file, an 81-minute
+    10-bit VP9 file): no flicker. Decoded pictures did not change: 14 of
+    the 15 test clips that decode are identical to 7.0.0's frame for
+    frame (the fifteenth varies from run to run with either driver,
+    KI-29), and six Fluster suites give 7.0.0's result for every vector.
+    Runs in evidence/2026-12-23-wait-for-readers/.
   * 5.0.0's entry says the RGA copies wait for every fence on their
     destination. They never did: the BSP kernel's RGA driver honours an
     in-fence only for asynchronous jobs, and these blits are

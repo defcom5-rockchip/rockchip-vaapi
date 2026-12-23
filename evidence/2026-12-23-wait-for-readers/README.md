@@ -51,7 +51,8 @@ Other runs:
   FFmpeg falls back to software without saying so; the decoders' interrupt counts before and after each suite are
   given for that.
 
-Watched: the maintainer looked at the fix's build on 2026-12-23 (see `KNOWN-ISSUES.md`, KI-34).
+Watched: the maintainer looked at the fix's build and, later the same day, at 7.5.0's driver file, on 2026-12-23
+(see `KNOWN-ISSUES.md`, KI-34).
 
 Not run: the fuzz targets (they build the header code, which 7.5.0 does not change), the browsers on 7.5.0's own file
 (section 4 of `results.txt` is from the builds of the fix), Chromium, GNOME, Arm's Mali driver, GStreamer and the

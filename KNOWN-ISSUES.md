@@ -1324,7 +1324,8 @@ over both cores.
 flicker on the 81-minute VP9 file with `--vo=dmabuf-wayland` (0 decoder and 5 output frames dropped) and with the
 test image's mpv script for 4K and HDR (`--vo=dmabuf-wayland --vd-queue-enable=yes --vd-queue-max-samples=8`; 0 and
 11); 7.0.0 on the
-same file the day before flickered (0 and 24).
+same file the day before flickered (0 and 24). Later the same day, on 7.5.0's own driver file with
+`--vo=dmabuf-wayland`: no flicker.
 
 **Not measured:** GNOME (Mutter), other compositors, Arm's Mali driver, GStreamer, Chromium.
 
