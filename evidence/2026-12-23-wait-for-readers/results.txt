@@ -1,13 +1,15 @@
 # 7.5.0 "Ticket to Ride" on an Orange Pi 5 Plus, 2026-12-22 and 12-23 (UTC). See README.md for the board, the clips and
-# the method. "7.0.0" is 7.0.0's release driver file (.so c6f512c0): on 12-22 as installed by its package, on 12-23
-# loaded from a copy with LIBVA_DRIVERS_PATH. "7.5.0" is the driver file of rockchip-vaapi_7.5.0-1_arm64.deb
+# the method. "7.0.0" is 7.0.0's release driver file (.so c6f512c0): the 12-22 mpv runs used the file its package
+# installed; the 12-22 gate and its descriptor series, and every 12-23 run, loaded a copy with LIBVA_DRIVERS_PATH (the
+# 12-22 browser runs' setting was not recorded). "7.5.0" is the driver file of rockchip-vaapi_7.5.0-1_arm64.deb
 # (.so dee7215b), loaded the same way. "Fix build" is the build of the fix's commit 76aec8f (.so c4aec75f), the same
 # source as 7.5.0 apart from the version string; "builds of the fix" includes the three before it, reviewed on 12-22.
 # 6.0.0 is its release driver file (.so 5cd8fff1). All in one boot.
 
 ## 1. Mixed pictures on screen (KI-34): mpv --vo=dmabuf-wayland, full screen, % of the readable samples
 #    (about 185 samples a second; a sample is mixed when the nine frame numbers on screen differ; samples the reader
-#    could not decode are left out: 11 to 76 a run with 7.0.0, none with 7.5.0). 20 s runs unless noted.
+#    could not decode are left out: up to 76 a run with 7.0.0, none in its AV1 and 8-bit runs and none with 7.5.0).
+#    20 s runs unless noted.
 clip (4K60, 20 s loop)                           7.0.0                                    7.5.0 (12-23)
 VP9 Profile 2 HDR10                              30.1 / 24.0 / 27.7 % and 28.1 % in 30 s   0
                                                  (12-22); 40.4 % (12-23)
@@ -22,9 +24,11 @@ H.264 8-bit, zero-copy on                        0 (12-22)                      
 # 6.0.0 on the VP9 Profile 2 clip (12-22): 16.1 / 37.0 / 20.2 %. mpv dropped no frame in any of these runs, apart from
 # 1 in the AV1 runs (both drivers); its decoder dropped none. In 7.0.0's mixed samples the blocks that differ from the
 # majority are in the top left and the centre (12-23 run: TL 957, ML 887, TC 878, MC 721 of 1,233 samples; TR 5): the
-# right side and the bottom already show a later picture of the same surface, 11 or 12 frames on in the samples listed.
-# The fix build gave 0 in the same runs on 12-22 (VP9 90 s: 0 of 14,067). The 12-22 runs of 7.0.0 and 6.0.0 were read
-# before the reader skipped buffers the GPU was still drawing into; that skip never fired in the 12-23 runs.
+# right side and the bottom already show a later picture of the same surface, 8 to 16 frames on (mostly 11 or 12) in
+# the samples listed.
+# The fix build gave 0 in the same runs on 12-22 (VP9 90 s: 0 of 14,067). The 12-22 runs of 7.0.0, 6.0.0 and the
+# first build of the fix were read before the reader skipped buffers the GPU was still drawing into; that skip never
+# fired in the 12-23 runs.
 
 ## 2. The wait, in the 7.5.0 run with RK_VAAPI_LOG (VP9 Profile 2 HDR10, 20 s, 12-23)
 1,682 copies, all on the RGA lane (NV15 to P010); 779 waited for the buffer's readers: median 5.7 ms, p90 8.3 ms,
@@ -39,17 +43,21 @@ builds of the fix 0 / 179 to 193 (12-22; the fix build 187, 189, 193); no copy w
 7.5.0            0 / 189 (one run, 12-23, not logged)
 # The drops are mpv's own HDR pass on the GPU: its decoder dropped none.
 
-## 4. Browsers against 7.0.0 (12-22, on builds of the fix; not run on 7.5.0's file): mixed samples / dropped frames
-Firefox 162, VP9 Profile 2 HDR10, 50 s     7.0.0 0 / 225 and 0 / 128    fix build 0 / 133; earlier builds 0 / 103 to 112
-Firefox 162, HEVC Main 10 HDR10, 50 s      7.0.0 0 / 103 and 0 / 113    the first build of the fix 0 / 104 and 0 / 116
-Chrome 159, VP9 Profile 2 HDR10, 20 s      7.0.0 0 / 407                builds of the fix 0 / 419, 0 / 407; fix build 0 / 419
-Chrome 159, HEVC Main 10 HDR10, 20 s       7.0.0 4 / 419                builds of the fix 0 / 409, 0 / 410
-Chrome 159, VP9 Profile 0, 20 s            7.0.0 2 / 7                  a build of the fix 0 / 6; fix build 0 / 9
-Chrome 159, H.264 8-bit, 20 s              7.0.0 0 / 5                  a build of the fix 0 / 1
-# 7.0.0's mixed samples in Chrome all fall at the clip's loop point (frame 1194 next to frame 1 or 2); too few runs to
-# blame either driver for them. Chrome's surfaces are exported before their first decode, so they keep 7.0.0's copy
-# (no wait). Chromium was not run. Firefox's GL reads the driver's buffers itself (KWin scans out Firefox's window
-# buffer) and keeps its pictures long enough.
+## 4. Browsers against 7.0.0 (12-22, on builds of the fix; not run on 7.5.0's file): mixed samples / dropped frames,
+##    each run 50 s of playback with the meter reading 20 s of it
+Firefox 162, VP9 Profile 2 HDR10    7.0.0 0 / 225 and 0 / 128    fix build 0 / 133; earlier builds 0 / 103 to 112
+Firefox 162, HEVC Main 10 HDR10     7.0.0 0 / 103 and 0 / 113    the first build of the fix 0 / 104 and 0 / 116
+Chrome 159, VP9 Profile 2 HDR10     7.0.0 0 / 407                builds that leave Chrome's surfaces out 0 / 407, 0 / 419
+Chrome 159, HEVC Main 10 HDR10      7.0.0 4 / 419                a build that leaves them out 0 / 410
+Chrome 159, VP9 Profile 0           7.0.0 2 / 7                  builds that leave them out 0 / 6, 0 / 9 (and 0 in one
+                                                                 more run)
+Chrome 159, H.264 8-bit             7.0.0 0 / 5                  a build that leaves them out 0 / 1
+# 7.0.0's mixed samples in Chrome all fall at the clip's loop point (frames 1193 to 1196 next to frame 1 or 2); too few
+# runs to blame either driver for them. Chrome's surfaces are exported before their first decode, and 7.5.0 leaves
+# them out of the wait: they keep 7.0.0's copy. The build of the fix that also waited for them (b5a437d, 12-22) had no
+# mixed sample in Chrome (VP9 0 / 419, HEVC 0 / 409) but showed older pictures again: 169 and 390 steps backward in
+# the 20 s read, against 0 to 3 in every other browser run, 7.0.0's included. Chromium was not run. Firefox's GL reads
+# the driver's buffers itself (KWin scans out Firefox's window buffer) and keeps its pictures long enough.
 
 ## 5. Every frame by md5, 7.5.0 against 7.0.0 (FFmpeg -hwaccel vaapi, downloaded in the clip's own NV12 or P010; 12-23)
 av1-10-1919x1079.mp4        30 frames   identical

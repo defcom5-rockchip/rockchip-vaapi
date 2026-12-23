@@ -1230,8 +1230,9 @@ FFmpeg hands the driver two buffers for every AV1 tile group of a picture, and t
 1080p libaom clip with 128 tiles in 128 tile groups a frame is refused when FFmpeg creates the buffers (`Failed to
 create slice data buffer … resource allocation failed`), and no frame comes out, with 6.0.0 and with 7.0.0. A clip of
 the same 128 tiles in fewer tile groups (libaom was asked for 100) decodes, each of its 8 frames equal to the software
-decoder, with both. Whether the hardware decoder would take more was not looked at. Runs:
-`evidence/2026-12-22-ticket-to-ride/`.
+decoder, with both. Whether the hardware decoder would take more was not looked at. 7.5.0 (2026-12-23) refuses the
+128-group clip the same way; the 100-group clip was not run on it. Runs: `evidence/2026-12-22-ticket-to-ride/`,
+`evidence/2026-12-23-wait-for-readers/`.
 
 ---
 
@@ -1252,7 +1253,13 @@ that writes the tag back. A client that sends the whole frame decodes: Chromium 
 programs, which decode VP8 on the same board (`tests/va-kept-handles.sh`, apart from KI-27, and
 `tests/va-import-surfaces.sh`).
 
-**Workaround:** play VP8 with the software decoder (`mpv --hwdec=no`). Runs: `evidence/2026-12-22-ticket-to-ride/`.
+7.5.0 (2026-12-23) gave no frame either from three VP8 clips (640x480, 1280x720 and 1919x1079; the clip with hidden
+frames was not run on it).
+
+**Workaround:** play VP8 with the software decoder (`mpv --hwdec=no`). Runs: `evidence/2026-12-22-ticket-to-ride/`,
+`evidence/2026-12-23-wait-for-readers/`.
+
+---
 
 ## KI-34: mpv `--vo=dmabuf-wayland` — 10-bit pictures show two frames at once under KDE Plasma (a copy into a buffer the compositor still reads) — FIXED in v7.5.0
 
@@ -1264,8 +1271,8 @@ screen and watched
 the bottom show a later picture than the top left, while still areas look clean. On an 81-minute VP9 Profile 2 HDR10
 4K60 file, 6.0.0 flickered from the start and 7.0.0 less often, on and off; the meter below puts both in the same range.
 mpv's default output (`gpu-next`) and Firefox were not affected. Chrome keeps 7.0.0's path (below); Chrome 159 showed no
-mixed picture in playback apart from a few samples at the test clip's loop point in 2 of 4 runs with 7.0.0 (none in 5
-runs on builds of the fix; too few runs to blame either). Chromium was not run.
+mixed picture in playback apart from a few samples at the test clip's loop point in 2 of 4 runs with 7.0.0 (none in the
+7 runs on the builds of the fix that leave its surfaces out; too few runs to blame either). Chromium was not run.
 
 **Cause:** a Wayland client gets a buffer back once the compositor no longer needs it, but the compositor's last read
 of it can still be running on the GPU, covered by the read fence Mesa puts on the shared buffer. The driver copies each
@@ -1277,11 +1284,13 @@ synchronous.
 **Fix (7.5.0):** the copy into a surface's own buffer first waits until the GPU has finished reading it, at most 40 ms
 per picture, then writes anyway (with `RK_VAAPI_LOG` set, the log says `still busy ... writing anyway`, rate-limited).
 The bound is per picture, not per call: with a slow compositor, calls that wait for a picture or for the decoder
-(`vaEndPicture`, `vaSyncSurface`, `vaExportSurfaceHandle`, `vaDestroySurfaces`) can be held up, and by more than 40 ms
+(such as `vaEndPicture`, `vaSyncSurface`, `vaExportSurfaceHandle`, `vaDestroySurfaces`) can be held up, and by more than 40 ms
 in one call when several pictures queue behind it. Unchanged: imported surfaces, which already waited for their
 readers, and surfaces exported with `vaExportSurfaceHandle` before their first decode, which Chromium does and
 GStreamer is expected to (not run). Those keep 7.0.0's copy: Chromium holds its VA lock across `vaEndPicture`, and next
-to an AV1 decoder in fence mode the wait could sit behind the driver's own write fence until the bound. GStreamer's
+to an AV1 decoder in fence mode the wait could sit behind the driver's own write fence until the bound; and a build of
+the fix that also waited for Chrome's surfaces showed older pictures again in Chrome (169 and 390 steps backward in
+20 s, against 0 to 3 in every other browser run). GStreamer's
 Wayland output may therefore still show this. Not covered: the late copy of a held zero-copy picture, and MPP reusing
 a zero-copy buffer.
 
@@ -1301,11 +1310,11 @@ driver file on 2026-12-22 apart from the fifth VP9 run (12-23):
 | H.264 8-bit, zero-copy | 0 | 0 |
 
 6.0.0 on the VP9 clip: 16.1 to 37.0 %. mpv dropped no frame in these runs (1 in the AV1 runs, with either driver). In a
-logged 20 s 7.5.0 run, 779 of 1,682 copies waited, 5.7 ms at the median and 16.0 ms at most (a third to a half of the
-copies waited in the runs logged); none reached the bound. mpv's default output did not wait in the logged runs of the
+logged 20 s 7.5.0 run, 779 of 1,682 copies waited, 5.7 ms at the median and 16.0 ms at most (30 to 48 % of the copies
+waited in the logged runs); none reached the bound. mpv's default output did not wait in the logged runs of the
 fix, and its own HDR pass drops about the same with every driver, within the run-to-run spread (189 of 1,200 frames in
-one 7.5.0 run, 177 to 185 in three 7.0.0 runs, 179 to 193 on the builds of the fix). Firefox 162 and Chrome 159 on the
-builds of the fix: no mixed picture, about the same drops as 7.0.0. Decoded pictures did not change: 14 of the 15 test
+one 7.5.0 run, 177 to 185 in three 7.0.0 runs, 179 to 193 on the builds of the fix). Firefox 162 on the builds of the
+fix, and Chrome 159 on the two that leave its surfaces out: no mixed picture, about the same drops as 7.0.0. Decoded pictures did not change: 14 of the 15 test
 clips that decode through FFmpeg are identical to 7.0.0's frame for frame, and the fifteenth (VP9 Profile 2 at
 1434x806, KI-29) varies from run to run with either driver; four more give no frame with either driver (KI-32,
 KI-33). Six Fluster suites (865 vectors) give 7.0.0's result for every vector, with the same decoder interrupt counts
@@ -1313,7 +1322,8 @@ over both cores.
 
 **Watched** (the maintainer, 2026-12-23, the fix's build, which differs from 7.5.0's only in the version string): no
 flicker on the 81-minute VP9 file with `--vo=dmabuf-wayland` (0 decoder and 5 output frames dropped) and with the
-image's fastvo script (`--vo=dmabuf-wayland --vd-queue-enable=yes --vd-queue-max-samples=8`; 0 and 11); 7.0.0 on the
+test image's mpv script for 4K and HDR (`--vo=dmabuf-wayland --vd-queue-enable=yes --vd-queue-max-samples=8`; 0 and
+11); 7.0.0 on the
 same file the day before flickered (0 and 24).
 
 **Not measured:** GNOME (Mutter), other compositors, Arm's Mali driver, GStreamer, Chromium.

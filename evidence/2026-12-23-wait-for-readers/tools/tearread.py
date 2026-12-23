@@ -168,7 +168,7 @@ seq = []
 for s in ok:
     if not seq or seq[-1] != s[2][0]: seq.append(s[2][0])
 steps = collections.Counter(b - a for a, b in zip(seq, seq[1:]))
-# where the odd numbers sit: per block, how often it differs from the top-left block's number
+# where the odd numbers sit: per block, how often it differs from the majority number
 odd = collections.Counter()
 for s in mixed:
     ref = collections.Counter(s[2]).most_common(1)[0][0]

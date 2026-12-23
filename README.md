@@ -57,10 +57,11 @@ Key features:
   order hints off decodes and the polling `vaSyncSurface` works again: the fixes from a review of the buffer lifetimes,
   the picture copies and the header code (v7.0.0 "Ticket to Ride", KI-29 to KI-31)
 - Each 10-bit picture, and each 8-bit one that is not zero-copy, is copied from the decoder's buffer into the buffer
-  the player shows; that copy now waits, 40 ms at most, until the compositor's GPU has finished reading the buffer, so
-  10-bit video through mpv's `--vo=dmabuf-wayland` no longer shows two frames at once under KDE Plasma (v7.5.0 "Ticket
-  to Ride", KI-34; measured from the picture on screen and watched on an Orange Pi 5 Plus with Mesa's Panthor driver;
-  GNOME, Arm's Mali driver and GStreamer not measured)
+  the player shows; that copy now waits, 40 ms at most per picture, until the compositor's GPU has finished reading the
+  buffer, so 10-bit video through mpv's `--vo=dmabuf-wayland` no longer shows two frames at once under KDE Plasma
+  (v7.5.0 "Ticket to Ride", KI-34; measured from the picture on screen and watched on an Orange Pi 5 Plus with Mesa's
+  Panthor driver; surfaces a client exports before their first decode, as Chromium does, keep 7.0.0's copy; GNOME,
+  Arm's Mali driver, GStreamer and Chromium not measured)
 - Compatible with Firefox 128+ (VA-API PDM path, RDD process)
 - Implements the full VA-API 1.20 vtable (`__vaDriverInit_1_20`)
 
@@ -248,13 +249,12 @@ agents checked the code, the claims, the package and the public text, and two mo
 release: they were compared with the software decoders and with 6.0.0 frame by frame. For 7.5.0 defcom5-rockchip saw
 the flicker on the board's screen, Claude found the cause and wrote the fix, eight review agents checked it in four
 rounds, Claude ran the board tests, defcom5-rockchip watched the result on the board's screen, and four review agents
-checked the release; their findings, in the text and the evidence tools, were taken in before the release. The tests,
-over the releases:
-the Fluster conformance suites and the release measurements on the Orange Pi 5B (RK3588S, Arm's
-Mali driver, libmali g24p0); the players (Firefox, Chromium, Chrome, mpv) on the 5B and, since
+checked the release and two more the reworked text; what they found in the text and the evidence tools was fixed
+before the release. The tests: up to 4.0.0 the Fluster conformance suites and the release measurements on the
+Orange Pi 5B (RK3588S, Arm's Mali driver, libmali g24p0), from 4.5.0 on the Orange Pi 5 Plus; the players (Firefox, Chromium, Chrome, mpv) on the 5B and, since
 the Plaid Pi 6.5 image, on the Orange Pi 5 Plus (RK3588) with Mesa Panthor. Each release's
 `evidence/` folder holds the runs, and separate review agents (also Claude) go over the code, the claims, the
-integration and the docs before a release (five for 5.5.0, plus a second round; four for 6.0.0, plus two on the rework; four for 7.0.0, plus two on the rework; eight on 7.5.0's fix, then four on the release).
+integration and the docs before a release (five for 5.5.0, plus a second round; four for 6.0.0, plus two on the rework; four for 7.0.0, plus two on the rework; eight on 7.5.0's fix, then four on the release, plus two on the rework).
 
 The base driver this fork started from (woodyst/rockchip-vaapi, April 2026: the VA-API vtable,
 the MPP plumbing, the H.264 parameter-set reconstruction and the H.264 bit writer) was written by
@@ -306,7 +306,7 @@ This fork (`defcom5-rockchip/rockchip-vaapi`) builds on the base driver above, a
   written by Claude (Fable 5.2); the review that found them and the board runs were Claude's too, and
   defcom5-rockchip decided what shipped. Board runs on the Orange Pi 5 Plus in `evidence/2026-12-22-ticket-to-ride/`.
 - **The copy waits for the compositor (v7.5.0 "Ticket to Ride")** — the decode copy into a surface's own buffer waits,
-  40 ms at most, for the GPU jobs still reading it (KI-34); the flicker seen by defcom5-rockchip, the fix written by
+  40 ms at most per picture, for the GPU jobs still reading it (KI-34); the flicker seen by defcom5-rockchip, the fix written by
   Claude (Opus 5.5) and measured with a meter that reads the frame numbers off the buffer on screen (in the evidence
   folder), checked by eight Claude review agents in four rounds and watched by defcom5-rockchip on the board. Board runs on the Orange Pi 5 Plus in
   `evidence/2026-12-23-wait-for-readers/`.
@@ -399,7 +399,8 @@ controller wait for the picture on their side (`RKVA_FENCE`, on wherever a `vgem
 4.5.0's picture path). Only AV1 pictures and only buffers the client holds are fenced, and only while the decoder's
 output thread runs (`RKVA_SYNC_POLL=1` turns the fence off); clients that wait on their pictures (Firefox, mpv, FFmpeg)
 and the other codecs keep the 4.5.0 path, except that a picture whose surface was destroyed in flight is dropped (see
-the 5.0.0 changelog) and, from 7.5.0, the copy into a surface's own buffer waits for the compositor (KI-34). 5.0.0 also gave the RGA copies an in-fence for the GPU's read fences on their destination; it never
+the 5.0.0 changelog) and, from 7.5.0, the copy into a surface's own buffer waits for the compositor, except for
+surfaces exported before their first decode (KI-34). 5.0.0 also gave the RGA copies an in-fence for the GPU's read fences on their destination; it never
 held a copy back, because the BSP kernel's RGA driver honours an in-fence only for asynchronous jobs and these blits
 are synchronous (found in 7.5.0).
 

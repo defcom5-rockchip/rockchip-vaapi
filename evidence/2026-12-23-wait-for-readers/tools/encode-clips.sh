@@ -3,8 +3,8 @@
 # Copyright (C) 2026 defcom5-rockchip
 # encode-clips.sh OUTDIR: the five 20 s 4K60 test clips of these runs, from gen_tearclip.py (1200 frames each).
 # The commands the clips were made with (FFmpeg 8.0.1 on an x86-64 PC), put in one script with the paths made relative.
-# The VP9 Profile 2 line adds the setparams filter: FFmpeg 8 drops -color_primaries and -color_trc for libvpx-vp9, so
-# without it a clip made by this script would be tagged SDR (the original clip carries the HDR10 tags).
+# The VP9 Profile 2 line adds the setparams filter: run with FFmpeg 8.0.1, the command without it writes no primaries
+# or transfer tags, while the clip used in these runs carries the HDR10 ones.
 set -euo pipefail
 C=${1:-.}; mkdir -p "$C"; G=$(dirname "$0")/gen_tearclip.py; N=1200
 HDR="-color_primaries bt2020 -color_trc smpte2084 -colorspace bt2020nc"

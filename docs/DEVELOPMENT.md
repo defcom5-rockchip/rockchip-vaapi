@@ -726,7 +726,7 @@ re-opened after `FENCE_ROTATE` fences at a moment with none pending, because vge
 slot while the fd lives (the rotation runs `fence_ctx_close` under a `trylock` of `out_lock`: the surfaces' handles on
 the old fd are forgotten under their locks before it closes, so no `GEM_CLOSE` can hit a reused number). Fences only
 for AV1, only while the output thread runs (`RKVA_SYNC_POLL=1` = none); the fence-mode copy rules follow the same
-condition, and other codecs keep 4.5.0's copy path. A vgem import that fails with `ENOMEM` or `EINTR` is retried, up
+condition, and other codecs keep 4.5.0's copy path (apart from 7.5.0's wait, below). A vgem import that fails with `ENOMEM` or `EINTR` is retried, up
 to `FENCE_IMPORT_TRIES` failures in a row per surface. `RKVA_FENCE` unset, `auto`, `vgem`, `1`, `on`, `yes` = on, `off`, `0`, `no` =
 off, anything else logged and off; the node is found by driver name. `surface_import` tells a dma-buf by `fstatfs`
 (`DMA_BUF_MAGIC`), so a re-import never waits on the buffer's fences.
@@ -738,22 +738,25 @@ is re-targeted during its bounded wait releases the decoder's fences instead of 
 `fence_on` is set just after the output thread starts (harmless: no fence exists before CreateContext returns); a failed
 vgem re-open is retried every picture without a log line; a recycled surface slot restarts its generation at 0, so a
 dead surface's picture still in flight could match it; the RGA in-fence could be waited on in userspace (a bounded poll,
-then no in-fence), which would also settle who closes it (7.5.0 does this for the copy into a surface's own buffer,
-below). Evidence: `evidence/2026-12-03-write-fence/`.
+then no in-fence), which would also settle who closes it (7.5.0 waits in userspace for the copy into a surface's own
+buffer, below; the other copies still pass the in-fence, so who closes it stays open). Evidence: `evidence/2026-12-03-write-fence/`.
 
 **The copy waits for its buffer's readers (7.5.0, KI-34).** Outside the fence path a client can still be reading a
-surface's own buffer when the next picture is copied into it: a Wayland compositor gets its buffer back before its GPU's
-last read has run, under the read fence Mesa puts on the dma-buf. Before the copy into an own surface that is neither
+surface's own buffer when the next picture is copied into it: a Wayland client gets a buffer back from the compositor
+before the compositor's last GPU read of it has run, under the read fence Mesa puts on the dma-buf. Before the copy into an own surface that is neither
 `imported` nor `pre_exported`, `assign_mpp_frame` polls the buffer for `POLLOUT` (every fence, read and write) through
-`dmabuf_idle_wait`: once with 0 ms, then for at most `COPY_READER_MS` (40 ms). During the wait the output thread counts
-as one of the surface's waiters, so a `vaDestroySurfaces` from another decoder waits for it; afterwards the generation
+`dmabuf_idle_wait`: once with 0 ms, then for at most `COPY_READER_MS` (40 ms). During the wait the routing thread (the
+output thread, or the client's own thread without one) counts as one of the surface's waiters, so `vaDestroySurfaces`
+waits for it even when another decoder has taken the surface meanwhile; afterwards the generation
 and `dying` are checked again and an outdated picture is dropped. Past the bound it copies anyway and logs it
 (rate-limited). The RGA gets no in-fence in this case (`own_wait` sets `no_infence`): the BSP kernel's RGA driver
 honours an in-fence only for `RGA_BLIT_ASYNC` jobs (`rga_request_submit` in `rga3/rga_job.c`), and librga's blits here
 are synchronous, so the in-fence the other RGA copies still pass has never held one back. `out_lock` is held across the
 wait, so one `vaEndPicture` or `vaSyncSurface` can sit behind several such waits. Left open: `pre_exported` surfaces
-(Chromium; there the wait could queue behind the driver's own AV1 write fence while Chromium holds its VA lock),
-`surface_zc_materialize`, and an `EINTR` that ends a wait early (logged as busy). Evidence:
+outside fence mode (Chromium, and GStreamer as far as is known; there the wait could queue behind the driver's own AV1
+write fence while Chromium holds its VA lock, and a build that waited for them showed older pictures again in Chrome:
+169 and 390 steps backward in 20 s, 0 to 3 in every other browser run), `surface_zc_materialize`, MPP reusing a
+zero-copy buffer, and an `EINTR` that ends a wait early (logged as busy). Evidence:
 `evidence/2026-12-23-wait-for-readers/`.
 
 ## Firefox process model
