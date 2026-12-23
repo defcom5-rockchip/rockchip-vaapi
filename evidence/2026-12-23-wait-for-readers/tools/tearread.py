@@ -69,7 +69,7 @@ def planes():
     return ids
 
 def screen_fb():
-    """(plane, fb id) of the plane scanning out a W x H buffer"""
+    """the id of the plane scanning out a W x H buffer"""
     for pid in planes():
         p = d.drmModeGetPlane(fd, pid)
         if not p: continue

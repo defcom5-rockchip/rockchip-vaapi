@@ -1,91 +1,103 @@
 # 7.5.0 "Ticket to Ride" on an Orange Pi 5 Plus, 2026-12-22 and 12-23 (UTC). See README.md for the board, the clips and
-# the method. "7.0.0" is the driver file of rockchip-vaapi_7.0.0-1_arm64.deb (.so c6f512c0), "7.5.0" the one of
-# rockchip-vaapi_7.5.0-1_arm64.deb (.so dee7215b), "fix build" the build of the fix's commit 76aec8f (.so c4aec75f,
-# the same source as 7.5.0 apart from the version string). All in one boot, loaded with LIBVA_DRIVERS_PATH.
+# the method. "7.0.0" is 7.0.0's release driver file (.so c6f512c0): on 12-22 as installed by its package, on 12-23
+# loaded from a copy with LIBVA_DRIVERS_PATH. "7.5.0" is the driver file of rockchip-vaapi_7.5.0-1_arm64.deb
+# (.so dee7215b), loaded the same way. "Fix build" is the build of the fix's commit 76aec8f (.so c4aec75f), the same
+# source as 7.5.0 apart from the version string; "builds of the fix" includes the three before it, reviewed on 12-22.
+# 6.0.0 is its release driver file (.so 5cd8fff1). All in one boot.
 
-## 1. Mixed pictures on screen (KI-34): mpv --vo=dmabuf-wayland, full screen, 20 s runs, % of the readable samples
-#    (about 185 samples a second; a sample is mixed when the nine frame numbers on screen differ)
-clip (4K60, 20 s loop)                           7.0.0                                    7.5.0
-VP9 Profile 2 HDR10                              30.1 / 24.0 / 27.7 / 28.1 % (12-22),      0
-                                                 40.4 % (control, 12-23)
+## 1. Mixed pictures on screen (KI-34): mpv --vo=dmabuf-wayland, full screen, % of the readable samples
+#    (about 185 samples a second; a sample is mixed when the nine frame numbers on screen differ; samples the reader
+#    could not decode are left out: 11 to 76 a run with 7.0.0, none with 7.5.0). 20 s runs unless noted.
+clip (4K60, 20 s loop)                           7.0.0                                    7.5.0 (12-23)
+VP9 Profile 2 HDR10                              30.1 / 24.0 / 27.7 % and 28.1 % in 30 s   0
+                                                 (12-22); 40.4 % (12-23)
   same, 90 s                                     -                                        0 (0 of 14,118 readable)
-  same, CPU repack (RKVA_RGA_P010=0)             41.4 %                                   0
+  same, CPU repack (RKVA_RGA_P010=0)             41.4 % (12-22)                           0
   same, --vd-queue-enable=yes                    -                                        0
   same, with RK_VAAPI_LOG                        -                                        0
-HEVC Main 10 HDR10                               18.5 %                                   0
-AV1 10-bit HDR10                                 0.74 %                                   0
-VP9 Profile 0, zero-copy off (RKVA_ZERO_COPY=0)  0                                        0
-H.264 8-bit, zero-copy on                        0                                        0
+HEVC Main 10 HDR10                               18.5 % (12-22)                           0
+AV1 10-bit HDR10                                 0.74 % (12-22)                           0
+VP9 Profile 0, zero-copy off (RKVA_ZERO_COPY=0)  0 (12-22)                                0
+H.264 8-bit, zero-copy on                        0 (12-22)                                0
 # 6.0.0 on the VP9 Profile 2 clip (12-22): 16.1 / 37.0 / 20.2 %. mpv dropped no frame in any of these runs, apart from
 # 1 in the AV1 runs (both drivers); its decoder dropped none. In 7.0.0's mixed samples the blocks that differ from the
-# majority sit at the top and on the left (control run: TL 957, ML 887, TC 878, MC 721, BR 276 of 1,233 samples): the
-# right side and the bottom already show the next picture.
-# The fix build gave 0 in the same runs on 12-22 (VP9 90 s: 0 of 14,067).
+# majority are in the top left and the centre (12-23 run: TL 957, ML 887, TC 878, MC 721 of 1,233 samples; TR 5): the
+# right side and the bottom already show a later picture of the same surface, 11 or 12 frames on in the samples listed.
+# The fix build gave 0 in the same runs on 12-22 (VP9 90 s: 0 of 14,067). The 12-22 runs of 7.0.0 and 6.0.0 were read
+# before the reader skipped buffers the GPU was still drawing into; that skip never fired in the 12-23 runs.
 
-## 2. The wait, in the 7.5.0 run with RK_VAAPI_LOG (VP9 Profile 2 HDR10, 20 s)
+## 2. The wait, in the 7.5.0 run with RK_VAAPI_LOG (VP9 Profile 2 HDR10, 20 s, 12-23)
 1,682 copies, all on the RGA lane (NV15 to P010); 779 waited for the buffer's readers: median 5.7 ms, p90 8.3 ms,
 p99 12.2 ms, longest 16.0 ms. None reached the 40 ms bound ("still busy ... writing anyway": 0), and no surface was
 re-targeted or destroyed during a wait (0).
-# Fix build, 12-22, the same run: 520 of 1,683 waited, median 4.0 ms, longest 25.1 ms, none at the bound.
+# The same run logged on the builds of the fix (12-22): 815 of 1,688 waited (median 5.9 ms, longest 28.7 ms),
+# 702 of 1,688 (5.1, 28.7), 510 of 1,685 (4.1, 24.5), and on the fix build 520 of 1,683 (4.0, 25.1); none at the bound.
 
 ## 3. mpv's default output (gpu-next), VP9 Profile 2 HDR10, 20 s: mixed / dropped of 1,200 frames
-7.0.0      0 / 177, 183, 185 (three runs, 12-22)
-fix build  0 / 187, 189, 193 (12-22); no copy waited in its logged run
-7.5.0      0 / 189
-# The drops are mpv's own HDR pass on the GPU, not the driver: its decoder dropped none.
+7.0.0            0 / 177, 183, 185 (three runs, 12-22)
+builds of the fix 0 / 179 to 193 (12-22; the fix build 187, 189, 193); no copy waited in their logged runs
+7.5.0            0 / 189 (one run, 12-23, not logged)
+# The drops are mpv's own HDR pass on the GPU: its decoder dropped none.
 
-## 4. Browsers against 7.0.0 (12-22, on builds of the fix; not re-run on 7.5.0's file): mixed / dropped
-Firefox 162, VP9 Profile 2 HDR10, 50 s     7.0.0 0 / 225 and 0 / 128    fix build 0 / 133; earlier builds of the fix 0 / 103 to 112
+## 4. Browsers against 7.0.0 (12-22, on builds of the fix; not run on 7.5.0's file): mixed samples / dropped frames
+Firefox 162, VP9 Profile 2 HDR10, 50 s     7.0.0 0 / 225 and 0 / 128    fix build 0 / 133; earlier builds 0 / 103 to 112
 Firefox 162, HEVC Main 10 HDR10, 50 s      7.0.0 0 / 103 and 0 / 113    the first build of the fix 0 / 104 and 0 / 116
-Chrome 159, 10-bit, 20 s                   7.0.0 0 / 407                fix build 0 / 419
-Chrome 159, 8-bit, 20 s                    7.0.0 0 / 7                  fix build 0 / 9
-# Chrome's surfaces are exported before their first decode, so they keep 7.0.0's copy (no wait). Firefox's GL reads
-# the driver's buffers itself (KWin scans out Firefox's window buffer) and keeps its pictures long enough.
+Chrome 159, VP9 Profile 2 HDR10, 20 s      7.0.0 0 / 407                builds of the fix 0 / 419, 0 / 407; fix build 0 / 419
+Chrome 159, HEVC Main 10 HDR10, 20 s       7.0.0 4 / 419                builds of the fix 0 / 409, 0 / 410
+Chrome 159, VP9 Profile 0, 20 s            7.0.0 2 / 7                  a build of the fix 0 / 6; fix build 0 / 9
+Chrome 159, H.264 8-bit, 20 s              7.0.0 0 / 5                  a build of the fix 0 / 1
+# 7.0.0's mixed samples in Chrome all fall at the clip's loop point (frame 1194 next to frame 1 or 2); too few runs to
+# blame either driver for them. Chrome's surfaces are exported before their first decode, so they keep 7.0.0's copy
+# (no wait). Chromium was not run. Firefox's GL reads the driver's buffers itself (KWin scans out Firefox's window
+# buffer) and keeps its pictures long enough.
 
-## 5. Every frame by md5, 7.5.0 against 7.0.0 (FFmpeg -hwaccel vaapi, downloaded in the clip's own NV12 or P010)
+## 5. Every frame by md5, 7.5.0 against 7.0.0 (FFmpeg -hwaccel vaapi, downloaded in the clip's own NV12 or P010; 12-23)
 av1-10-1919x1079.mp4        30 frames   identical
 av1-10-858x480.mp4          30 frames   identical
 av1-8-1919x1079.mp4         30 frames   identical
 av1-8-1920x1080.mp4         30 frames   identical
 av1-hint-1920x1080.mp4      60 frames   identical
 av1-nohint-1920x1080.mp4    60 frames   identical   (KI-30)
-av1-tg128-1920x1080.mp4      0 frames   identical   (KI-32: refused by both)
+av1-tg128-1920x1080.mp4      0 frames   -           (KI-32: refused by both)
 h264-bf-1920x1080.mkv      150 frames   identical
 hevc-10-1920x1080.mkv      151 frames   identical
 hevc-8-1920x1080.mkv       150 frames   identical
-vp8-1280x720.webm            0 frames   identical   (KI-33: no frame through FFmpeg with either driver)
-vp8-1919x1079.webm           0 frames   identical   (KI-33)
-vp8-640x480.webm             0 frames   identical   (KI-33)
-vp9-10-1434x806.webm        30 frames   differ, as two runs of either driver do (below)
+vp8-1280x720.webm            0 frames   -           (KI-33: no frame through FFmpeg with either driver)
+vp8-1919x1079.webm           0 frames   -           (KI-33)
+vp8-640x480.webm             0 frames   -           (KI-33)
+vp9-10-1434x806.webm        30 frames   differ; so do runs of one driver (below)
 vp9-10-1919x1079.webm       30 frames   identical
 vp9-10-1920x1080.webm       31 frames   identical
 vp9-8-1919x1079.webm        30 frames   identical
 vp9-8-854x480.webm          30 frames   identical
 vp9-altref-1920x1080.webm  150 frames   identical
+# 14 of the 15 clips that decode are identical; four give no frame with either driver.
 # VP9 Profile 2 at 1434x806 (KI-29, "what stays wrong"): four decodes with each driver gave eight different md5
-# lists. Between the two drivers' first runs frames 0 and 1 matched and 2 to 29 did not. Frame 10, sample by sample
-# against the software decoder: about 31,600 luma samples wrong in every run (rows 1 to 805, columns 0 to 102) with
-# either driver; between two runs, 0 to 21 luma and 6 to 21 chroma samples differ, each of them wrong against the
-# software decoder in one or both runs. KI-29 already says what the wrong columns hold changes from run to run.
+# lists (two runs of 7.5.0 differed in one frame of 30; 7.0.0's release series of 12-22 gave 6 lists in 10 runs).
+# Between the two drivers' first runs frames 0 and 1 matched and 2 to 29 did not. Frame 10, sample by sample against
+# the software decoder: about 31,600 luma samples wrong in every run (rows 1 to 805, columns 0 to 102) with either
+# driver; between two runs, 0 to 21 luma and 6 to 21 chroma samples differ, each of them wrong against the software
+# decoder in one or both runs. KI-29 already says what the wrong columns hold changes from run to run.
 
-## 6. VP9 Profile 2 at 1434x806 through FFmpeg, ten runs each (KI-29 was a segmentation fault here)
+## 6. VP9 Profile 2 at 1434x806 through FFmpeg, ten runs each (KI-29 was a segmentation fault here; 12-23)
 7.0.0  exit codes 0 0 0 0 0 0 0 0 0 0
 7.5.0  exit codes 0 0 0 0 0 0 0 0 0 0
 
-## 7. The repository's own tests and the reviewers' board checks (gate.sh), 7.5.0 against 7.0.0 and the fix build
+## 7. The repository's own tests and the reviewers' board checks (gate.sh): 7.5.0 (12-23) against 7.0.0 and the fix
+##    build (12-22)
 tests/va-export-before-decode.c      rc 0 with all three
-tests/va-import-surfaces.sh          rc 0 with all three, the same lines (MPP's log lines land in other places)
+tests/va-import-surfaces.sh          rc 0 with all three, the same results (MPP's log lines land in other places)
 tests/va-vpp.sh                      rc 1 with all three: the same one failure (the descriptor count goes from 8 to 9
                                      after the first decode: MPP's log socket), 4,178 checks and the rest pass
 tests/va-kept-handles.sh             rc 1 with all three: the same one failure (KI-27, the hidden-frame reuse)
 tests/multi-decode.sh                4 decoders, 120 frames: 5 of 5 rounds ok with all three; polling mode 3 of 3
 polling vaSyncSurface (KI-31)        H.264, HEVC, VP9 with alternate references, AV1: 150 of 150 frames equal to
                                      the software decoder, no timeout, with all three
-out of descriptors (ulimit -n 40, 30, 24, 20, 16) and descriptor 0 free: every run exits 0 with 7.0.0 and 7.5.0;
-the fix build's run on 12-22 crashed once at 24 (see the note)
+out of descriptors (ulimit -n 40, 30, 24, 20, 16, one run each) and descriptor 0 free: every run exits 0 with 7.0.0
+and 7.5.0; the fix build crashed at 24 (see the note)
 # Note: at ulimit -n 24, FFmpeg often crashes with every driver tried, once MPP fails to allocate ("Too many open
-# files"). Ten more runs each on 12-22: 7.0.0 crashed 10 of 10 times without the log and 2 of 10 with it, the first fix
-# build 9 of 10 and 2 of 10. Not looked into further for this release.
+# files"). Ten more runs each on 12-22: 7.0.0 crashed 10 of 10 times without the log and 2 of 10 with it, the first
+# build of the fix 9 of 10 and 2 of 10. 7.5.0's file was not in this series. Not looked into further for this release.
 
 ## 8. Fluster through FFmpeg's VA-API decoders (decoder interrupts during the suite in brackets), 12-23
                                     7.0.0               7.5.0               per vector
@@ -95,12 +107,13 @@ CHROMIUM-10bit-AV1-TEST-VECTORS     23 of 23 [175]      23 of 23 [175]      iden
 JCT-VC-HEVC_V1                      141 of 147 [4583]   141 of 147 [4583]   identical
 JVT-AVC_V1                          111 of 135 [6156]   111 of 135 [6157]   identical
 VP9-TEST-VECTORS                    192 of 305 [1982]   192 of 305 [1982]   identical
-# Fluster commit 4deabd8, 865 vectors; each suite with 7.0.0, then with 7.5.0. 7.5.0's result for every vector also
-# equals 7.0.0's in its release runs of 12-22 (evidence/2026-12-22-ticket-to-ride). The HEVC, H.264 and VP9 counts are
-# those of the first of the two decoder cores; the second has the same count (H.264: 6157 with 7.0.0, 6156 with
-# 7.5.0). The AV1 counts are the AV1 decoder's, with none on the other cores.
+# Fluster commit 4deabd8, 865 vectors; each suite with 7.0.0, then with 7.5.0. Fluster records a pass or a fail per
+# vector; 7.5.0's is 7.0.0's for every vector, also against 7.0.0's release runs of 12-22
+# (evidence/2026-12-22-ticket-to-ride). The HEVC, H.264 and VP9 counts are those of the first of the two decoder
+# cores; the second has the same count, except H.264: 6157 with 7.0.0, 6156 with 7.5.0 (the same sum). The AV1 counts
+# are the AV1 decoder's, with none on the other cores.
 
 ## 9. Not run for this release
 - tests/fuzz/: its targets build src/av1.c, src/hevc.c and src/h264.c, which 7.5.0 does not change; 7.0.0's run stands.
-- The browsers on 7.5.0's own file (section 4 is from the fix build, the same source).
-- GNOME (Mutter), Arm's Mali driver, GStreamer, the Orange Pi 5B.
+- The browsers on 7.5.0's own file (section 4 is from the builds of the fix, the same code apart from the version).
+- Chromium, GNOME (Mutter), Arm's Mali driver, GStreamer, the Orange Pi 5B.
