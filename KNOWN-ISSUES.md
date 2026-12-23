@@ -4,7 +4,7 @@ Hardware-verified on Orange Pi 5B (RK3588S) unless noted. Reports from other
 RK3588/RK3588S boards are welcome — decode silicon is identical across the two,
 so behaviour should match.
 
-Current as of **v7.0.0** (2026-12-22).
+Current as of **v7.5.0** (2026-12-23).
 
 ---
 
@@ -1253,6 +1253,64 @@ programs, which decode VP8 on the same board (`tests/va-kept-handles.sh`, apart 
 `tests/va-import-surfaces.sh`).
 
 **Workaround:** play VP8 with the software decoder (`mpv --hwdec=no`). Runs: `evidence/2026-12-22-ticket-to-ride/`.
+
+## KI-34: mpv `--vo=dmabuf-wayland` — 10-bit pictures show two frames at once under KDE Plasma (a copy into a buffer the compositor still reads) — FIXED in v7.5.0
+
+**Status:** fixed in v7.5.0 · seen by eye on the Orange Pi 5 Plus 2026-12-22 (KDE Plasma 6.6, Mesa's Panthor driver,
+4K at 120 Hz) · 6.0.0 and 7.0.0 measured; older releases were not run · the fix measured from the scan-out buffer and
+watched
+
+**Symptom:** 10-bit video played with mpv's `--vo=dmabuf-wayland` flickers where the picture moves: the right side and
+the bottom show a newer frame than the top left, while still areas look clean. On an 81-minute VP9 Profile 2 HDR10
+4K60 file, 6.0.0 flickered at once and 7.0.0 less, on and off; the meter below puts both in the same range. mpv's
+default output (`gpu-next`) and Firefox were not affected. Chrome and Chromium keep 7.0.0's path (below) and showed no
+mixed picture during playback.
+
+**Cause:** a Wayland client gets a buffer back once the compositor no longer needs it, but the compositor's last read
+of it can still be running on the GPU, covered by the read fence Mesa puts on the shared buffer. The driver copies each
+10-bit picture, and each 8-bit picture that is not zero-copy, from MPP's buffer into the surface's own buffer, the one
+mpv exported to the compositor, and that copy never waited for the fence. The RGA lane's in-fence held nothing back
+either: the BSP kernel's RGA driver honours an acquire fence only for asynchronous jobs, and the driver's blits are
+synchronous.
+
+**Fix (7.5.0):** the copy into a surface's own buffer first waits for the buffer's readers, at most 40 ms per picture,
+then writes anyway and logs `still busy ... writing anyway` (rate-limited). With a slow compositor, `vaEndPicture`
+and `vaSyncSurface` can be delayed by up to that bound. Unchanged: imported surfaces, and surfaces exported before
+their first decode, which Chromium and GStreamer do (Chromium holds its VA lock across `vaEndPicture`, and next to an
+AV1 decoder in fence mode the wait could sit behind the driver's own write fence until the bound). Not covered: the
+late copy of a held zero-copy picture, and MPP reusing a zero-copy buffer.
+
+**Measured** with clips that show their frame number in nine places, read from the scan-out buffer about 185 times a
+second (a sample is mixed when the nine numbers differ), 20 s runs, mpv `--vo=dmabuf-wayland`, 7.5.0's driver file
+from its package against 7.0.0's:
+
+| 4K60 clip | 7.0.0, mixed samples | 7.5.0, mixed samples |
+|---|---|---|
+| VP9 Profile 2 HDR10 | 24.0 to 30.1 % in four runs, 40.4 % in a fifth | 0; 0 of 14,118 in a 90 s run |
+| the same, CPU repack (`RKVA_RGA_P010=0`) | 41.4 % | 0 |
+| the same, `--vd-queue-enable=yes` | not run | 0 |
+| HEVC Main 10 HDR10 | 18.5 % | 0 |
+| AV1 10-bit HDR10 | 0.74 % | 0 |
+| VP9 Profile 0, zero-copy off (`RKVA_ZERO_COPY=0`) | 0 | 0 |
+| H.264 8-bit, zero-copy | 0 | 0 |
+
+6.0.0 on the VP9 clip: 16.1 to 37.0 %. mpv dropped no frame in these runs (1 in the AV1 runs, with either driver).
+In the logged 7.5.0 run, 779 of 1,682 copies waited, 5.7 ms at the median and 16.0 ms at most; none reached the bound.
+mpv's default output waits for nothing and drops what its own HDR pass cannot render in time, the same with both
+drivers (189 of 1,200 frames with 7.5.0, 177 to 185 with 7.0.0). Firefox 162 and Chrome 159 on the builds of the fix:
+no mixed picture, about the same drops as 7.0.0. Decoded pictures did not change: every frame of 18 of 19 test clips
+is identical to 7.0.0's, and the nineteenth (VP9 Profile 2 at 1434x806, KI-29) differs between any two runs of either
+driver; six Fluster suites (865 vectors) give 7.0.0's result for every vector, with the same decoder interrupt counts.
+
+**Watched** (the maintainer, 2026-12-23, the fix's build, which differs from 7.5.0's only in the version string): no
+flicker on the 81-minute VP9 file with `--vo=dmabuf-wayland` (0 decoder and 5 output frames dropped) and with
+`--vo=dmabuf-wayland --vd-queue-enable=yes` (0 and 11); 7.0.0 on the same file the day before flickered (0 and 24).
+
+**Not measured:** GNOME (Mutter), other compositors, Arm's Mali driver, GStreamer.
+
+**Workaround on 7.0.0 and older:** play 10-bit video with mpv's default output, without `--vo=dmabuf-wayland`.
+
+Runs: `evidence/2026-12-23-wait-for-readers/`.
 
 ---
 

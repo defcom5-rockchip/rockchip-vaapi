@@ -18,6 +18,21 @@ rockchip-vaapi (7.5.0-1) resolute; urgency=medium
     GStreamer) keep the 7.0.0 behaviour. Shown with Mesa's Panthor
     driver under KDE Plasma; Arm's Mali driver and GNOME are not
     measured.
+  * Measured on an Orange Pi 5 Plus with clips that show their frame
+    number in nine places, read from the scan-out buffer: with mpv
+    --vo=dmabuf-wayland, 7.0.0 mixed two frames in 24-40 % of the
+    samples on 10-bit VP9, 18.5 % on 10-bit HEVC and 0.7 % on 10-bit
+    AV1; 7.5.0 in none. Watched on the board's screen: no flicker. The
+    decoded pictures are 7.0.0's: every frame of 18 of 19 test clips
+    (the nineteenth differs between any two runs of either driver,
+    KI-29) and every vector of six Fluster suites. Runs in
+    evidence/2026-12-23-wait-for-readers/.
+  * 5.0.0's entry says the RGA copies wait for every fence on their
+    destination. They never did: the BSP kernel's RGA driver honours an
+    in-fence only for asynchronous jobs, and these blits are
+    synchronous. The copy into a surface's own buffer now waits itself
+    and gives the RGA no in-fence; where the driver still passes one,
+    it holds nothing back, as before.
 
  -- defcom5-rockchip <286489597+defcom5-rockchip@users.noreply.github.com>  Wed, 23 Dec 2026 17:42:39 +0000
 

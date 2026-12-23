@@ -186,7 +186,7 @@
     <p class="eyebrow">defcom5-rockchip <span class="sep">/</span> rockchip-vaapi <span class="sep">·</span> every feature</p>
     <h1 class="fh1">Every feature, on one page</h1>
     <div class="tags">
-      <span class="pill on">v7.0.0 "Ticket to Ride"</span>
+      <span class="pill on">v7.5.0 "Ticket to Ride"</span>
       <span class="pill">RK3588 / RK3588S</span>
       <span class="pill">Rockchip vendor kernel</span>
       <span class="pill">H.264 · HEVC · VP8 · VP9 · AV1</span>
@@ -259,6 +259,7 @@
       <li><span class="since">7.0.0</span><div><b>Odd sizes and short strides.</b> A VP9 picture of odd width or height keeps its last chroma row and the last Cr sample of each row, and MPP's stride is used as MPP states it: a VP9 Profile&nbsp;2 clip at 1434x806 no longer ends FFmpeg with a segmentation fault. AV1 at odd sizes has its last row and column wrong as before, below the driver's copy (<a href="https://github.com/defcom5-rockchip/rockchip-vaapi/blob/main/KNOWN-ISSUES.md#ki-29-odd-sized-pictures-lose-their-last-chroma-row-vp9-profile-2-can-crash-the-client-at-some-widths--fixed-in-v700">KI-29</a>).</div></li>
       <li><span class="since">7.0.0</span><div><b>AV1 with order hints off decodes.</b> One stray bit went into every frame header the driver writes for MPP (<a href="https://github.com/defcom5-rockchip/rockchip-vaapi/blob/main/KNOWN-ISSUES.md#ki-30-av1-with-order-hints-off-does-not-decode--fixed-in-v700">KI-30</a>).</div></li>
       <li><span class="since">5.0.0</span><div><b>AV1 copies into a buffer the browser holds wait for its readers</b> before the copy, with the fence on. 5.0.0 also gave the RGA copies an in-fence on their destination; it never held a copy back, because the BSP kernel's RGA driver honours an in-fence only for asynchronous jobs and these blits are synchronous (found in 7.5.0).</div></li>
+      <li><span class="since">7.5.0</span><div><b>Copies wait for the compositor.</b> The copy into a surface's own buffer first waits for the GPU jobs still reading it, 40&nbsp;ms at most, so mpv's <code>--vo=dmabuf-wayland</code> no longer shows two frames at once on 10-bit video under KDE Plasma. Imported surfaces, and the surfaces Chromium and GStreamer export before their first decode, keep the old path (<a href="https://github.com/defcom5-rockchip/rockchip-vaapi/blob/main/KNOWN-ISSUES.md#ki-34-mpv---vodmabuf-wayland--10-bit-pictures-show-two-frames-at-once-under-kde-plasma-a-copy-into-a-buffer-the-compositor-still-reads--fixed-in-v750">KI-34</a>).</div></li>
     </ul>
   </section>
 
@@ -324,8 +325,8 @@
     <div class="table"><table>
       <thead><tr><th>Chip</th><th>Status</th></tr></thead>
       <tbody>
-        <tr><td>RK3588</td><td>Tested on the Orange Pi 5 Plus (4.5.0, 5.0.0, 5.5.0, 6.0.0 and 7.0.0, on Plaid Pi Plus with Mesa's Panthor driver). Rock 5B should work.</td></tr>
-        <tr><td>RK3588S</td><td>Tested on the Orange Pi 5B up to 4.0.0, with Arm's Mali driver. 4.5.0, 5.0.0, 5.5.0, 6.0.0 and 7.0.0 have not run on it. Orange Pi 5, Rock 5A and 5C should work.</td></tr>
+        <tr><td>RK3588</td><td>Tested on the Orange Pi 5 Plus (4.5.0, 5.0.0, 5.5.0, 6.0.0, 7.0.0 and 7.5.0, on Plaid Pi Plus with Mesa's Panthor driver). Rock 5B should work.</td></tr>
+        <tr><td>RK3588S</td><td>Tested on the Orange Pi 5B up to 4.0.0, with Arm's Mali driver. 4.5.0, 5.0.0, 5.5.0, 6.0.0, 7.0.0 and 7.5.0 have not run on it. Orange Pi 5, Rock 5A and 5C should work.</td></tr>
         <tr><td>RK3576</td><td>Untested. Its decoder has AV1, but this driver's AV1 path has only run on RK3588.</td></tr>
         <tr><td>RK356x</td><td>Untested; no AV1 decoder.</td></tr>
       </tbody>
@@ -356,7 +357,7 @@
   <footer>
     <div class="credit">
       <span>Source → <a href="https://github.com/defcom5-rockchip/rockchip-vaapi">github.com/defcom5-rockchip/rockchip-vaapi</a></span>
-      <span class="muted">Releases are named after Number Nine's graphics hardware; 5.0.0, 5.5.0 and 6.0.0 "Imagine 128" after its card of 1994, generally called the first 128-bit graphics card; 7.0.0 "Ticket to Ride" after the graphics chip of its Revolution 3D card of 1997. Number Nine is a tribute; this project is not affiliated with or endorsed by Number Nine, the successors to its assets, or Rockchip.</span>
+      <span class="muted">Releases are named after Number Nine's graphics hardware; 5.0.0, 5.5.0 and 6.0.0 "Imagine 128" after its card of 1994, generally called the first 128-bit graphics card; 7.0.0 and 7.5.0 "Ticket to Ride" after the graphics chip of its Revolution 3D card of 1997. Number Nine is a tribute; this project is not affiliated with or endorsed by Number Nine, the successors to its assets, or Rockchip.</span>
     </div>
   </footer>
 

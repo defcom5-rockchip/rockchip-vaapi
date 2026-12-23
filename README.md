@@ -55,6 +55,9 @@ Key features:
   below the driver's copy), a VP9 Profile 2 clip at 1434x806 no longer ends FFmpeg with a segmentation fault, AV1 with
   order hints off decodes and the polling `vaSyncSurface` works again: the fixes from a review of the buffer lifetimes,
   the picture copies and the header code (v7.0.0 "Ticket to Ride", KI-29 to KI-31)
+- A copied picture waits until the compositor has finished reading the buffer it goes into, so 10-bit video through
+  mpv's `--vo=dmabuf-wayland` no longer shows two frames at once under KDE Plasma (v7.5.0 "Ticket to Ride", KI-34;
+  measured from the scan-out buffer and watched, with Mesa's Panthor driver; GNOME and Arm's Mali driver not measured)
 - Compatible with Firefox 128+ (VA-API PDM path, RDD process)
 - Implements the full VA-API 1.20 vtable (`__vaDriverInit_1_20`)
 
@@ -62,14 +65,14 @@ Key features:
 
 | SoC | Board (tested) |
 |-----|---------------|
-| RK3588 | Orange Pi 5 Plus (6.0.0 and 7.0.0: tested on a Plaid Pi Plus 8.5 test image, 8.5 with one more Ethernet fix; 5.5.0 on a Plaid Pi Plus 8.0 test image, 5.0.0 on Plaid Pi Plus 7.5, 4.5.0 on 7.0, Mesa Panthor; earlier releases: a forum tester, Armbian vendor kernel); Rock 5B (should work) |
-| RK3588S | Orange Pi 5B (tested up to 4.0.0, every number in this README outside the 4.5.0, 5.0.0, 5.5.0, 6.0.0 and 7.0.0 checks; 4.5.0, 5.0.0, 5.5.0, 6.0.0 and 7.0.0 have not run on the 5B or with Arm's Mali driver); Orange Pi 5, Rock 5A / 5C (should work) |
+| RK3588 | Orange Pi 5 Plus (7.5.0: tested on a Plaid Pi Plus 9.0 test image; 6.0.0 and 7.0.0 on a Plaid Pi Plus 8.5 test image, 8.5 with one more Ethernet fix; 5.5.0 on a Plaid Pi Plus 8.0 test image, 5.0.0 on Plaid Pi Plus 7.5, 4.5.0 on 7.0, Mesa Panthor; earlier releases: a forum tester, Armbian vendor kernel); Rock 5B (should work) |
+| RK3588S | Orange Pi 5B (tested up to 4.0.0, every number in this README outside the 4.5.0, 5.0.0, 5.5.0, 6.0.0, 7.0.0 and 7.5.0 checks; 4.5.0, 5.0.0, 5.5.0, 6.0.0, 7.0.0 and 7.5.0 have not run on the 5B or with Arm's Mali driver); Orange Pi 5, Rock 5A / 5C (should work) |
 | RK3576 | Untested (its decoder has AV1, but this driver's AV1 path has only run on RK3588) |
 | RK356x | Untested; no AV1 decoder |
 
 Kernel: a Rockchip vendor (BSP) kernel with MPP — `/dev/mpp_service` must exist. Tested on Armbian's vendor branch
-(6.1.189-vendor-rk35xx; 4.5.0, 5.0.0, 5.5.0, 6.0.0 and 7.0.0 on 6.1.191-vendor-rk35xx, 5.0.0 with a `vgem` module built from that
-kernel's source, 5.5.0 with a Plaid Pi Plus 8.0 test image's kernel (8.0's with one Ethernet fix, which has `vgem` and loads it at boot), 6.0.0 and 7.0.0 with a Plaid Pi Plus 8.5 test image's (8.5's with one more Ethernet fix)); earlier releases
+(6.1.189-vendor-rk35xx; 4.5.0, 5.0.0, 5.5.0, 6.0.0, 7.0.0 and 7.5.0 on 6.1.191-vendor-rk35xx, 5.0.0 with a `vgem` module built from that
+kernel's source, 5.5.0 with a Plaid Pi Plus 8.0 test image's kernel (8.0's with one Ethernet fix, which has `vgem` and loads it at boot), 6.0.0 and 7.0.0 with a Plaid Pi Plus 8.5 test image's (8.5's with one more Ethernet fix), 7.5.0 with a Plaid Pi Plus 9.0 test image's, which has `vgem` and loads it at boot); earlier releases
 also on ubuntu-rockchip 6.1.0-1027. Mainline kernels (Armbian current/edge)
 decode through V4L2 and have no MPP; this driver does not apply there.
 
@@ -138,8 +141,8 @@ Releases are named after Number Nine's graphics hardware, first its Pepper board
 "Pepper SGT", after the board of that name (1987: a TMS34010 beside an Intel 82786, 1–4 MB, ISA); 4.0.0 and 4.5.0 were
 "Pepper Pro", after the series that followed it (Pepper Pro 1024, 1280 and 1600, 1988–1990, TMS34010; the 1024 shipped
 with 1.5–2 MB in ISA and MCA versions). 5.0.0, 5.5.0 and 6.0.0 are "Imagine 128", after Number Nine's card of 1994, generally
-called the first 128-bit graphics card. 7.0.0 is "Ticket to Ride", after the 128-bit graphics chip (T2R) of Number Nine's
-Revolution 3D card of 1997. The name is a tribute; this project is not affiliated with or endorsed by Number Nine or
+called the first 128-bit graphics card. 7.0.0 and 7.5.0 are "Ticket to Ride", after the 128-bit graphics chip (T2R) of
+Number Nine's Revolution 3D card of 1997. The name is a tribute; this project is not affiliated with or endorsed by Number Nine or
 the successors to its assets.
 
 ## Dependencies
@@ -226,7 +229,7 @@ internals, MPP integration details, and how to add support for new codecs.
 
 This fork's driver — the HEVC bitstream assembler, the AV1 path, the per-picture H.264/HEVC
 parameter sets and slice rewrites, the 10-bit export lanes, the profile advertisement and the
-test tooling, the write fence, the video processing entrypoint, the earned zero-copy rule, the RGA 10-bit check and the review fixes, through release 7.0.0 — was designed and implemented with **Claude**, Anthropic's
+test tooling, the write fence, the video processing entrypoint, the earned zero-copy rule, the RGA 10-bit check, the review fixes and the copy's wait for the compositor, through release 7.5.0 — was designed and implemented with **Claude**, Anthropic's
 AI model: **Claude Opus 5.5**, **Claude Fable 5.2** and **Claude Fable 5.1** in the current work, Opus 5
 and Fable 5 earlier, each credited per commit in the `Co-Authored-By` trailers. **defcom5-rockchip** set the
 design constraints and decided what shipped; up to 5.0.0 they also reviewed the changes and ran the tests and
@@ -239,12 +242,14 @@ read the buffer-lifetime and picture-copy code, Claude wrote the fixes and two m
 header range checks and their fuzz targets were written by Claude in separate work, Claude ran the board tests, four review
 agents checked the code, the claims, the package and the public text, and two more checked the fixes that followed
 (one of them found a fault in one of those fixes, which was fixed before the release). Nobody watched 7.0.0's pictures before the
-release: they were compared with the software decoders and with 6.0.0 frame by frame. The tests:
+release: they were compared with the software decoders and with 6.0.0 frame by frame. For 7.5.0 Claude found the cause
+and wrote the fix, eight review agents checked it in four rounds, Claude ran the board tests, defcom5-rockchip watched
+the result on the board's screen, and four review agents checked the release. The tests:
 the Fluster conformance suites and the release measurements on the Orange Pi 5B (RK3588S, Arm's
 Mali driver, libmali g24p0); the players (Firefox, Chromium, Chrome, mpv) on the 5B and, since
 the Plaid Pi 6.5 image, on the Orange Pi 5 Plus (RK3588) with Mesa Panthor. Each release's
 `evidence/` folder holds the runs, and separate review agents (also Claude) go over the code, the claims, the
-integration and the docs before a release (five for 5.5.0, plus a second round; four for 6.0.0, plus two on the rework; four for 7.0.0, plus two on the rework).
+integration and the docs before a release (five for 5.5.0, plus a second round; four for 6.0.0, plus two on the rework; four for 7.0.0, plus two on the rework; eight on 7.5.0's fix, then four on the release).
 
 The base driver this fork started from (woodyst/rockchip-vaapi, April 2026: the VA-API vtable,
 the MPP plumbing, the H.264 parameter-set reconstruction and the H.264 bit writer) was written by
@@ -295,12 +300,17 @@ This fork (`defcom5-rockchip/rockchip-vaapi`) builds on the base driver above, a
   checks on what a client hands over; with them `tests/fuzz/`, fuzz targets for the AV1, HEVC and H.264 header code;
   written by Claude (Fable 5.2); the review that found them and the board runs were Claude's too, and
   defcom5-rockchip decided what shipped. Board runs on the Orange Pi 5 Plus in `evidence/2026-12-22-ticket-to-ride/`.
+- **The copy waits for the compositor (v7.5.0 "Ticket to Ride")** — the decode copy into a surface's own buffer waits,
+  40 ms at most, for the GPU jobs still reading it (KI-34); written by Claude (Opus 5.5), found and measured with a meter
+  that reads the frame numbers off the buffer on screen (in the evidence folder), checked by eight Claude review agents
+  in four rounds and watched by defcom5-rockchip on the board. Board runs on the Orange Pi 5 Plus in
+  `evidence/2026-12-23-wait-for-readers/`.
 
 These fork additions were developed with the assistance of **Claude (Opus 5.5, Fable 5.2, Fable 5.1, Fable 5 and Opus 5)**.
 Up to 5.0.0 they were reviewed, tested, and validated on real hardware by **defcom5-rockchip**: the **Orange Pi 5B
 (RK3588S)** with Arm's Mali driver (libmali g24p0) and, earlier, panfork Mesa 23, Firefox 154 VA-API; for 4.5.0 and
 5.0.0 the **Orange Pi 5 Plus (RK3588)** with Mesa Panthor, in scripted runs that Claude drove over SSH on the
-maintainer's board. For 5.5.0, 6.0.0 and 7.0.0 Claude drove the scripted runs on that board, Claude review agents
+maintainer's board. For 5.5.0, 6.0.0, 7.0.0 and 7.5.0 Claude drove the scripted runs on that board, Claude review agents
 checked the changes, and defcom5-rockchip decided what shipped. (The base-driver validation credit
 above belongs to Eduardo García-Mádico Portabella; it does not cover these fork additions.)
 
