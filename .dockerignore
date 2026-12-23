@@ -1,0 +1,9 @@
+*
+!Makefile
+!src
+!debian
+!tests/*.c
+!README.md
+!KNOWN-ISSUES.md
+!INSTALL.md
+!docs/DEVELOPMENT.md

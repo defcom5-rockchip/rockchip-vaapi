@@ -2,6 +2,21 @@
 
 include /usr/share/dpkg/architecture.mk
 
+# RKVA_BUNDLED=<prefix>: link the static MPP and librga in <prefix> into the driver instead of depending on their
+# packages. See Dockerfile.deb.
+ifneq ($(RKVA_BUNDLED),)
+export MPP_CFLAGS = -I$(RKVA_BUNDLED)/include -I$(RKVA_BUNDLED)/include/rockchip
+export MPP_LIBS   = $(RKVA_BUNDLED)/lib/librockchip_mpp.a
+export RGA_CFLAGS = -I$(RKVA_BUNDLED)/include
+export RGA_LIBS   = $(RKVA_BUNDLED)/lib/librga.a -lstdc++ -lm
+export EXPORT_MAP = debian/rockchip-vaapi.map
+RKVA_DEPENDS    =
+RKVA_RECOMMENDS =
+else
+RKVA_DEPENDS    = librockchip-mpp1 (>= 1.5.0), librga2 (>= 2.2.0)
+RKVA_RECOMMENDS = librockchip-mpp1 (>= 1.5.0+git20260805.a8b19653+ds-0ubuntu1~rk1+pd32~)
+endif
+
 %:
 	dh $@
 
@@ -11,11 +26,17 @@ override_dh_auto_build:
 override_dh_auto_install:
 	install -D -m 755 rockchip_drv_video.so \
 		$(CURDIR)/debian/rockchip-vaapi/usr/lib/$(DEB_HOST_MULTIARCH)/dri/rockchip_drv_video.so
+ifneq ($(RKVA_BUNDLED),)
+	install -D -m 644 -t $(CURDIR)/debian/rockchip-vaapi/usr/share/doc/rockchip-vaapi/bundled $(RKVA_BUNDLED)/doc/*
+endif
 
 # librga2 and librockchip-mpp1 declare their own build's version as the minimum, which would tie the package to
 # exactly the builds it was compiled on. The driver uses long-stable API from both; the minimums are in control.
 override_dh_shlibdeps:
 	dh_shlibdeps -- -xlibrga2 -xlibrockchip-mpp1
+
+override_dh_gencontrol:
+	dh_gencontrol -- '-Vrkva:Depends=$(RKVA_DEPENDS)' '-Vrkva:Recommends=$(RKVA_RECOMMENDS)'
 
 override_dh_auto_clean:
 	$(MAKE) clean
