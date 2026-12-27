@@ -9,6 +9,9 @@ on:
 permissions:
   contents: read
 
+concurrency: # two runs on one tag would upload to the same release: the second one waits
+  group: debs-${{ github.ref }}
+
 jobs:
 
   prepare:
