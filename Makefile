@@ -3,14 +3,19 @@
 MPP_CFLAGS ?= -I/usr/include/rockchip
 MPP_LIBS   ?= -lrockchip_mpp
 
+# CFLAGS, CPPFLAGS and LDFLAGS belong to the caller: a package build passes the distribution's hardening flags in them
+# (dpkg-buildflags). What the driver itself needs is in DRV_CFLAGS, DRV_LDFLAGS and DRV_LIBS; these come last on the
+# command line, so the caller cannot switch off what the driver needs.
 CC      := gcc
-CFLAGS  := -O2 -Wall -Wextra -fPIC -shared \
-           $(shell pkg-config --cflags libva 2>/dev/null) \
-           $(MPP_CFLAGS)
-LDFLAGS := $(shell pkg-config --libs libva 2>/dev/null) \
-           $(MPP_LIBS) -lpthread -ldl -Wl,-z,defs
+CFLAGS  ?= -O2
+DRV_CFLAGS  := -Wall -Wextra -fPIC \
+               $(shell pkg-config --cflags libva 2>/dev/null) \
+               $(MPP_CFLAGS)
+DRV_LDFLAGS := -shared -Wl,-z,defs
+DRV_LIBS    := $(shell pkg-config --libs libva 2>/dev/null) \
+               $(MPP_LIBS) -lpthread -ldl
 ifneq ($(EXPORT_MAP),)
-LDFLAGS += -Wl,--version-script=$(EXPORT_MAP)
+DRV_LDFLAGS += -Wl,--version-script=$(EXPORT_MAP)
 endif
 
 # RK3588 RGA 2D engine: the 10-bit NV15 -> P010 conversion and the optional 8-bit copy run on it.
@@ -27,8 +32,8 @@ ifneq ($(filter-out clean,$(or $(MAKECMDGOALS),all)),)
 $(error librga not found (no librga.pc): install librga-dev, pass RGA_CFLAGS= and RGA_LIBS=, or build with RGA=no)
 endif
 endif
-CFLAGS  += -DHAVE_RGA $(RGA_CFLAGS)
-LDFLAGS += $(RGA_LIBS)
+DRV_CFLAGS += -DHAVE_RGA $(RGA_CFLAGS)
+DRV_LIBS   += $(RGA_LIBS)
 endif
 
 TARGET  := rockchip_drv_video.so
@@ -39,13 +44,13 @@ INSTALL_DIR := /usr/lib/aarch64-linux-gnu/dri
 all: $(TARGET)
 
 $(TARGET): $(OBJS)
-	$(CC) $(CFLAGS) -o $@ $^ $(LDFLAGS)
+	$(CC) $(CFLAGS) $(DRV_CFLAGS) $(LDFLAGS) $(DRV_LDFLAGS) -o $@ $^ $(DRV_LIBS)
 
 src/av1/%.o: src/av1/%.c
-	$(CC) $(CFLAGS) -Isrc/av1 -DGST_USE_UNSTABLE_API -Wno-unused-function -Wno-unused-parameter -c $< -o $@
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(DRV_CFLAGS) -Isrc/av1 -DGST_USE_UNSTABLE_API -Wno-unused-function -Wno-unused-parameter -c $< -o $@
 
 src/%.o: src/%.c
-	$(CC) $(CFLAGS) -Isrc -Isrc/av1 -DGST_USE_UNSTABLE_API -Wno-unused-function -c $< -o $@
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(DRV_CFLAGS) -Isrc -Isrc/av1 -DGST_USE_UNSTABLE_API -Wno-unused-function -c $< -o $@
 
 install: $(TARGET)
 	sudo install -m 755 $(TARGET) $(INSTALL_DIR)/
