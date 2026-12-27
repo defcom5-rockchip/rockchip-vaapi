@@ -21,4 +21,5 @@ Description: Set the VA-API environment variables for Firefox system-wide?
  process, for every user of this machine.
  .
  Log out and back in for the change to take effect. To change the answer
- later, run: dpkg-reconfigure rockchip-vaapi
+ later, run "dpkg-reconfigure rockchip-vaapi", or "dpkg-reconfigure
+ rockchip-vaapi-bundled" for the self-contained package.
