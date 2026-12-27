@@ -78,6 +78,7 @@ Key features:
 | RK3588S | Orange Pi 5B (tested up to 4.0.0, every number in this README outside the 4.5.0, 5.0.0, 5.5.0, 6.0.0, 7.0.0 and 7.5.0 checks; 4.5.0, 5.0.0, 5.5.0, 6.0.0, 7.0.0 and 7.5.0 have not run on the 5B or with Arm's Mali driver); Orange Pi 5, Rock 5A / 5C (should work) |
 | RK3576 | Untested (its decoder has AV1, but this driver's AV1 path has only run on RK3588) |
 | RK356x | Untested; no AV1 decoder |
+| RK3539 | Not tested by this project. Reported by Ricardo Pardini (`rpardini`) with the self-contained package (PR #5): with the 7.5.0 build Chrome decodes H.264, HEVC, VP9 and AV1 in hardware at 1080p; 4K60 drops frames on the desktop |
 
 Kernel: a Rockchip vendor (BSP) kernel with MPP — `/dev/mpp_service` must exist. Tested on Armbian's vendor branch
 (6.1.189-vendor-rk35xx; 4.5.0, 5.0.0, 5.5.0, 6.0.0, 7.0.0 and 7.5.0 on 6.1.191-vendor-rk35xx, 5.0.0 with a `vgem` module built from that
@@ -163,6 +164,10 @@ Runtime:
   past ~65,536 frames, KI-10; for that, and for 4K60 AV1 in Firefox and clean AV1 last frames in Chrome, KI-14/15, use
   Plaid Pi's MPP build, published for Ubuntu 24.04 and 26.04 at https://github.com/defcom5-rockchip/mpp/releases/tag/pd35)
 - `librga2` (the RK3588 2D engine, used for the 10-bit conversion)
+- `libva-drm2` (Chrome and Chromium load it together with `libva2` and give up on VA-API when it is missing)
+
+The self-contained package `rockchip-vaapi-bundled` (INSTALL.md) has MPP and librga linked in and needs neither
+`librockchip-mpp1` nor `librga2`.
 
 Build:
 - `libva-dev`
@@ -188,7 +193,7 @@ firefox
 `MOZ_DISABLE_RDD_SANDBOX=1` turns off the sandbox of Firefox's media decoding process. The
 Debian package sets these variables system-wide by default, for every user (its debconf question
 has medium priority, so apt does not show it). To turn them off: `sudo dpkg-reconfigure
-rockchip-vaapi` and answer No.
+rockchip-vaapi` (`rockchip-vaapi-bundled` for the self-contained package) and answer No.
 
 In Firefox, also enable via `about:config`:
 
@@ -361,6 +366,7 @@ licenses and are not redistributed here.
 | **defcom5-rockchip** | fork maintainer: 10-bit zero-copy (GR1616 fix), Main10/High10/VP9 P2, Chrome created-depth export, Panthor/Panfrost libva names, the RGA3 NV15→P010 export lane, AV1 (v3.0.0), the H.264/HEVC conformance work (v4.0.0), the KI test ladder, releases — and the RK3588 kernel-side fixes that surfaced along the way (Armbian `linux-rockchip` PR #548) |
 | **Claude** (Anthropic) — Opus 5.5, Fable 5.2, Fable 5.1, Fable 5, Opus 5, Sonnet 4.6 | co-engineer on the fork, credited per commit in the `Co-Authored-By` trailers: root-cause work, patches, test tooling and the documentation |
 | An Armbian forum tester (RK3588 Orange Pi 5 Plus / Armbian vendor kernel) | confirmed Chrome 10-bit HEVC and VP9 Profile 2 hardware playback with 2.1.5, measured the 2.2.0-rc1 RGA lane (97 → 1 dropped frames at 4K60 HDR), and reported the Panthor libva naming that became the shipped symlinks |
+| **Ricardo Pardini** (`rpardini`, Armbian) | the self-contained `rockchip-vaapi-bundled` package and the workflow that builds it for Debian 13, Debian testing and Ubuntu 26.04 (PR #5), the `libva-drm2` dependency, `vgem` in Armbian's vendor kernel ([armbian/build#12093](https://github.com/armbian/build/pull/12093)), and the RK3539 report |
 | **nyanmisaka** (`ffmpeg-rockchip`, `jellyfin-ffmpeg`) | the RGA3 P010 recipe (`RK_FORMAT_YCbCr_420_SP_10B` + the 10-bit flags) the export lane follows, and the Rockchip lanes in Jellyfin's FFmpeg |
 
 ## RGA export lane (10-bit)
