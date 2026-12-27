@@ -71,11 +71,12 @@ CHECK
 RUN . /etc/os-release && mkdir /artifacts && \
     cp -v ../rockchip-vaapi-bundled_*.deb "/artifacts/rockchip-vaapi-bundled_${VERSION_CODENAME}_$(dpkg --print-architecture).deb"
 
-#### Installs on a clean system of the same release, and libva finds the entry point.
+#### Installs on a clean system of the same release, with every library the driver needs, and libva-drm for Chrome.
 FROM ${BASE_IMAGE} AS install-test
 COPY --from=packager /artifacts /artifacts
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends /artifacts/*.deb && \
-    ldd -r /usr/lib/*/dri/rockchip_drv_video.so | tee /tmp/ldd && ! grep -E 'not found|undefined' /tmp/ldd && touch /ok
+    ldd -r /usr/lib/*/dri/rockchip_drv_video.so | tee /tmp/ldd && ! grep -E 'not found|undefined' /tmp/ldd && \
+    ls /usr/lib/*/libva-drm.so.2 && touch /ok
 
 FROM scratch
 COPY --from=install-test /ok /.install-test-ok
