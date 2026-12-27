@@ -25,3 +25,4 @@ conversacion*.txt
 
 # Claude Code internals
 .claude/
+out/
