@@ -29,7 +29,8 @@ RUN mkdir -p /bundle/doc && cp -v mpp/debian/copyright /bundle/doc/mpp.copyright
 #### librga: nyanmisaka's branch, which passes the RGA3 10-bit mode on to the kernel (Rockchip's own doesn't: KNOWN-ISSUES KI-28).
 FROM base AS rga
 ARG RGA_REPO="https://github.com/nyanmisaka/rk-mirrors.git"
-ARG RGA_COMMIT="1d330cc28551943bed3380261a5a9c6fbd58ff53" # branch jellyfin-rga
+# A commit of the branch jellyfin-rga.
+ARG RGA_COMMIT="1d330cc28551943bed3380261a5a9c6fbd58ff53"
 WORKDIR /src
 # Only this commit: the repository mirrors several big projects.
 RUN git init -q rga && git -C rga fetch -q --depth=1 "${RGA_REPO}" "${RGA_COMMIT}" && \
