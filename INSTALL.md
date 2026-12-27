@@ -129,6 +129,24 @@ The package sets `LIBVA_DRIVER_NAME`, `LIBVA_DRIVERS_PATH`, `MOZ_DISABLE_RDD_SAN
 To uninstall: `sudo apt remove rockchip-vaapi`, and `sudo rm /etc/modules-load.d/vgem.conf` if you added it for the
 write fence (5.0.0 and later).
 
+### Self-contained .debs, for distributions without MPP and librga packages
+
+`rockchip-vaapi-bundled` is the same driver with MPP (`+pd36`) and librga linked in. It is for Debian 13 ("trixie"), Debian
+testing ("forky") and Ubuntu 26.04 ("resolute"), Armbian included, where neither library is packaged. Releases after
+7.5.0 carry one .deb for each; pick yours by its codename:
+
+```bash
+. /etc/os-release
+wget "https://github.com/defcom5-rockchip/rockchip-vaapi/releases/latest/download/rockchip-vaapi-bundled_${VERSION_CODENAME}_arm64.deb"
+sudo apt install "./rockchip-vaapi-bundled_${VERSION_CODENAME}_arm64.deb"
+```
+
+- It needs a Rockchip vendor (BSP) kernel with `/dev/mpp_service`, like the normal package, and `vgem` for AV1 in Chrome.
+- It replaces `rockchip-vaapi`; only one of the two can be installed. The environment answer carries over, and
+  `sudo dpkg-reconfigure rockchip-vaapi-bundled` changes it.
+- It never uses an installed `librockchip-mpp1` or `librga2`, so their updates don't reach it: a newer MPP comes with a
+  newer `rockchip-vaapi-bundled`. If you have both libraries and want to update them yourself, use the normal package.
+
 ## Option B: Build and install from source
 
 ### 1. Install build dependencies
