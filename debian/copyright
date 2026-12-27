@@ -8,6 +8,12 @@ Comment:
  decoding, correct 10-bit output and a number of decode-path fixes; the
  original author's work remains the foundation and is licensed unchanged.
  src/av1/ carries GStreamer's AV1 bit writer (Intel, LGPL-2.0+).
+ .
+ The rockchip-vaapi-bundled package also contains Rockchip MPP and librga,
+ linked into the driver. They are not part of this source: the build
+ fetches them (Dockerfile.deb). MPP's copyright file, librga's licence
+ text and a note of what each was built from are in
+ /usr/share/doc/rockchip-vaapi-bundled/bundled/.
 
 Files: *
 Copyright: 2026 Eduardo García-Mádico Portabella <woodyst@gmail.com>
