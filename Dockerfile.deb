@@ -23,7 +23,8 @@ RUN cmake -S mpp -B build -DCMAKE_INSTALL_PREFIX=/bundle -DCMAKE_INSTALL_LIBDIR=
     -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DBUILD_TEST=OFF && \
     cmake --build build -j"$(nproc)" && cmake --install build
 RUN mkdir -p /bundle/doc && cp -v mpp/debian/copyright /bundle/doc/mpp.copyright && \
-    cp -v mpp/debian/changelog /bundle/doc/mpp.changelog
+    cp -v mpp/debian/changelog /bundle/doc/mpp.changelog && \
+    printf 'Rockchip MPP, built from:\n%s\nsha256 %s\n' "${MPP_URL}" "${MPP_SHA256}" > /bundle/doc/mpp.source
 
 #### librga: nyanmisaka's branch, which passes the RGA3 10-bit mode on to the kernel (Rockchip's own doesn't: KNOWN-ISSUES KI-28).
 FROM base AS rga
@@ -37,7 +38,8 @@ RUN git init -q rga && git -C rga fetch -q --depth=1 "${RGA_REPO}" "${RGA_COMMIT
 RUN sed -i 's/^librga = shared_library(/librga = static_library(/; /^ *version *:.*meson.project_version/d' rga/meson.build
 RUN meson setup build rga --prefix=/bundle --libdir=lib --buildtype=release -Db_staticpic=true -Dcpp_args=-fpermissive \
     -Dlibdrm=false -Dlibrga_demo=false && ninja -C build install && test -f /bundle/lib/librga.a
-RUN mkdir -p /bundle/doc && cp -v rga/COPYING /bundle/doc/librga.COPYING
+RUN mkdir -p /bundle/doc && cp -v rga/COPYING /bundle/doc/librga.COPYING && \
+    printf 'librga, built from:\n%s\ncommit %s\n' "${RGA_REPO}" "${RGA_COMMIT}" > /bundle/doc/librga.source
 
 #### The driver
 FROM base AS packager
