@@ -2,6 +2,22 @@
 
 include /usr/share/dpkg/architecture.mk
 
+# Build profile pkg.rockchip-vaapi.bundled: build rockchip-vaapi-bundled instead of rockchip-vaapi, with the static MPP
+# and librga in RKVA_BUNDLED=<prefix> linked into the driver. See Dockerfile.deb.
+ifneq ($(filter pkg.rockchip-vaapi.bundled,$(DEB_BUILD_PROFILES)),)
+ifeq ($(RKVA_BUNDLED),)
+$(error build profile pkg.rockchip-vaapi.bundled needs RKVA_BUNDLED=<prefix of the static MPP and librga>)
+endif
+PKG = rockchip-vaapi-bundled
+export MPP_CFLAGS = -I$(RKVA_BUNDLED)/include -I$(RKVA_BUNDLED)/include/rockchip
+export MPP_LIBS   = $(RKVA_BUNDLED)/lib/librockchip_mpp.a
+export RGA_CFLAGS = -I$(RKVA_BUNDLED)/include
+export RGA_LIBS   = $(RKVA_BUNDLED)/lib/librga.a -lstdc++ -lm
+export EXPORT_MAP = debian/bundled.map
+else
+PKG = rockchip-vaapi
+endif
+
 %:
 	dh $@
 
@@ -10,7 +26,10 @@ override_dh_auto_build:
 
 override_dh_auto_install:
 	install -D -m 755 rockchip_drv_video.so \
-		$(CURDIR)/debian/rockchip-vaapi/usr/lib/$(DEB_HOST_MULTIARCH)/dri/rockchip_drv_video.so
+		$(CURDIR)/debian/$(PKG)/usr/lib/$(DEB_HOST_MULTIARCH)/dri/rockchip_drv_video.so
+ifeq ($(PKG),rockchip-vaapi-bundled)
+	install -D -m 644 -t $(CURDIR)/debian/$(PKG)/usr/share/doc/$(PKG)/bundled $(RKVA_BUNDLED)/doc/*
+endif
 
 # librga2 and librockchip-mpp1 declare their own build's version as the minimum, which would tie the package to
 # exactly the builds it was compiled on. The driver uses long-stable API from both; the minimums are in control.
