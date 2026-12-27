@@ -2,11 +2,16 @@
   <img src="docs/branding/ticket-to-ride.svg" alt="Release ticket: Number Nine presents Ticket to Ride. T2R, Rockchip. rockchip-vaapi 7.5.0, hardware video decode. Admit one, 7.5.0" width="640">
 </p>
 
-# rockchip-vaapi
+# Number Nine Ticket to Ride
 
-*Number Nine* is this project's name, a tribute to the 1980s graphics-card maker; not affiliated with or endorsed by
-Number Nine, the successors to its assets, or Rockchip. "Ticket to Ride", on the ticket above, is the name of releases
-7.0.0 and 7.5.0, after Number Nine's T2R graphics chip (see the end of the AV1 section).
+*Number Nine Ticket to Ride* is the name of this project, **rockchip-vaapi**. The repository and the package are still
+called `rockchip-vaapi`, and the driver file is still `rockchip_drv_video.so`, so every link and install command stays
+the same.
+
+*Number Nine* is a tribute to the graphics-card maker of the 1980s and 1990s; this project is not affiliated with or
+endorsed by Number Nine, the successors to its assets, or Rockchip. "Ticket to Ride", on the ticket
+above, is also the name of releases 7.0.0 and 7.5.0, after Number Nine's T2R graphics chip (see the end of the AV1
+section).
 
 VA-API driver for Rockchip RK3588 / RK3588S (RK3576 untested) that bridges **libva** to
 **librockchip-mpp** (MPP), enabling hardware-accelerated video decode in
@@ -147,7 +152,8 @@ Releases are named after Number Nine's graphics hardware, first its Pepper board
 with 1.5–2 MB in ISA and MCA versions). 5.0.0, 5.5.0 and 6.0.0 are "Imagine 128", after Number Nine's card of 1994, generally
 called the first 128-bit graphics card. 7.0.0 and 7.5.0 are "Ticket to Ride", after the 128-bit graphics chip (T2R) of
 Number Nine's Revolution 3D card of 1997. The name is a tribute; this project is not affiliated with or endorsed by Number Nine or
-the successors to its assets.
+the successors to its assets. The project's own name is now *Number Nine Ticket to Ride*
+(see the top of this page).
 
 ## Dependencies
 
