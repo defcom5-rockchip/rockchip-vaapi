@@ -132,8 +132,9 @@ write fence (5.0.0 and later).
 ### Self-contained .debs, for distributions without MPP and librga packages
 
 `rockchip-vaapi-bundled` is the same driver with MPP (`+pd36`) and librga linked in. It is for Debian 13 ("trixie"), Debian
-testing ("forky") and Ubuntu 26.04 ("resolute"), Armbian included, where neither library is packaged. Releases after
-7.5.0 carry one .deb for each; pick yours by its codename:
+testing ("forky") and Ubuntu 26.04 ("resolute"), Armbian included: their own repositories carry neither library.
+Releases up to 7.5.0 have no such .debs, so while 7.5.0 is the latest release the link below answers 404. The release
+workflow is set up to add one .deb for each of the three to every later release. Pick yours by its codename:
 
 ```bash
 . /etc/os-release
@@ -141,11 +142,15 @@ wget "https://github.com/defcom5-rockchip/rockchip-vaapi/releases/latest/downloa
 sudo apt install "./rockchip-vaapi-bundled_${VERSION_CODENAME}_arm64.deb"
 ```
 
-- It needs a Rockchip vendor (BSP) kernel with `/dev/mpp_service`, like the normal package, and `vgem` for AV1 in Chrome.
+- It needs a Rockchip vendor (BSP) kernel with `/dev/mpp_service`, like the normal package. For AV1 in Chrome and
+  Chromium, load `vgem` too (the write fence: "The `vgem` kernel module", above): without it the driver works, but
+  demanding AV1 scenes can show a band of the previous picture.
 - It replaces `rockchip-vaapi`; only one of the two can be installed. The environment answer carries over, and
   `sudo dpkg-reconfigure rockchip-vaapi-bundled` changes it.
 - It never uses an installed `librockchip-mpp1` or `librga2`, so their updates don't reach it: a newer MPP comes with a
   newer `rockchip-vaapi-bundled`. If you have both libraries and want to update them yourself, use the normal package.
+- `dpkg -l 'rockchip-vaapi*'` shows which one is installed: its line starts with `ii`. To uninstall:
+  `sudo apt remove rockchip-vaapi-bundled`, and `sudo rm /etc/modules-load.d/vgem.conf` if you added it.
 
 ## Option B: Build and install from source
 
