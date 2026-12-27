@@ -4,8 +4,8 @@ Priority: optional
 Maintainer: defcom5-rockchip <286489597+defcom5-rockchip@users.noreply.github.com>
 Build-Depends: debhelper-compat (= 13),
                libva-dev (>= 2.20.0),
-               librockchip-mpp-dev,
-               librga-dev,
+               librockchip-mpp-dev <!pkg.rockchip-vaapi.bundled>,
+               librga-dev <!pkg.rockchip-vaapi.bundled>,
                pkg-config,
                po-debconf
 Standards-Version: 4.6.2
@@ -14,6 +14,7 @@ Rules-Requires-Root: no
 
 Package: rockchip-vaapi
 Architecture: arm64
+Build-Profiles: <!pkg.rockchip-vaapi.bundled>
 Depends: ${shlibs:Depends}, ${misc:Depends},
          libva2 (>= 2.20.0),
          librockchip-mpp1 (>= 1.5.0),
@@ -42,3 +43,25 @@ Description: VA-API video decode driver for Rockchip RK3588 (MPP)
  Also installs panthor_drv_video.so and panfrost_drv_video.so links so
  libva finds the driver on Panthor/Panfrost GPU stacks. Replaces the
  earlier rockchip-vaapi-driver package.
+
+Package: rockchip-vaapi-bundled
+Architecture: arm64
+Build-Profiles: <pkg.rockchip-vaapi.bundled>
+Depends: ${shlibs:Depends}, ${misc:Depends},
+         libva2 (>= 2.20.0)
+Provides: rockchip-vaapi-driver (= ${binary:Version})
+Replaces: rockchip-vaapi-driver
+Conflicts: rockchip-vaapi-driver
+Description: Self-contained VA-API video decode driver for Rockchip RK3588
+ The rockchip-vaapi driver with Rockchip MPP and librga linked in, for
+ distributions that do not package them: hardware video decode through VA-API
+ (libva) for H.264, HEVC, VP8, VP9 and AV1, 8- and 10-bit.
+ .
+ The driver exports only its VA-API entry point, so its MPP cannot mix with
+ another one in the same process. It does not use an installed
+ librockchip-mpp1 or librga2, nor their updates.
+ .
+ Needs a Rockchip BSP kernel that provides /dev/mpp_service.
+ .
+ Installs the same files as rockchip-vaapi and replaces it: only one of the
+ two can be installed.
