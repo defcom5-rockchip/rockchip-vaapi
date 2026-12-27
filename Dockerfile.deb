@@ -60,7 +60,7 @@ RUN <<CHECK
 set -eu
 so=debian/rockchip-vaapi-bundled/usr/lib/$(gcc -dumpmachine)/dri/rockchip_drv_video.so
 nm -D --defined-only "${so}"
-test "$(nm -D --defined-only "${so}" | grep -c ' T ')" = 1
+test "$(nm -D --defined-only "${so}" | wc -l)" = 1
 nm -D --defined-only "${so}" | grep -q ' T __vaDriverInit_'
 readelf -d "${so}" | grep NEEDED
 if readelf -d "${so}" | grep -E 'NEEDED.*(mpp|rga)'; then echo "ERROR: MPP or librga not linked in"; exit 1; fi
