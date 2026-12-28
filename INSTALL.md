@@ -149,6 +149,10 @@ sudo apt install "./rockchip-vaapi-bundled_${VERSION_CODENAME}_arm64.deb"
   demanding AV1 scenes can show a band of the previous picture.
 - It replaces `rockchip-vaapi`; only one of the two can be installed. The environment answer carries over, and
   `sudo dpkg-reconfigure rockchip-vaapi-bundled` changes it.
+- If `rockchip-vaapi` is held (`apt-mark showhold`; Plaid Pi images hold it), apt refuses the switch, also with
+  `--allow-change-held-packages`, until the removal is spelled out:
+  `sudo apt install --allow-change-held-packages "./rockchip-vaapi-bundled_${VERSION_CODENAME}_arm64.deb" rockchip-vaapi-`.
+  The hold does not pass to the new package.
 - It never uses an installed `librockchip-mpp1` or `librga2`, so their updates don't reach it: a newer MPP comes with a
   newer `rockchip-vaapi-bundled`. If you have both libraries and want to update them yourself, use the normal package.
 - `dpkg -l 'rockchip-vaapi*'` shows which one is installed: its line starts with `ii`. To uninstall:
